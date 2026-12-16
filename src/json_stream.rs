@@ -5,11 +5,12 @@ use core::{
     error::Error,
     fmt::Display,
     marker::PhantomData,
+    ops::Deref,
     pin::Pin,
     task::{Context, Poll},
 };
 use futures_core::Stream;
-use serde::de::DeserializeOwned;
+use serde_core::de::DeserializeOwned;
 
 pin_project_lite::pin_project! {
     #[derive(Debug)]
@@ -141,5 +142,34 @@ where
             }
             Err(e) => Poll::Ready(Some(Err(JsonStreamError::Stream(e)))),
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct JsonStr(pub Str);
+
+impl core::fmt::Display for JsonStr {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl Deref for JsonStr {
+    type Target = str; // str deref is probably more useful than bytes_utils::Str
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<str> for JsonStr {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<Str> for JsonStr {
+    fn as_ref(&self) -> &Str {
+        &self.0
     }
 }

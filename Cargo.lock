@@ -1006,7 +1006,7 @@ dependencies = [
  "nom",
  "pin-project-lite",
  "reqwest",
- "serde",
+ "serde_core",
  "serde_json",
  "serde_path_to_error",
  "tokio",
