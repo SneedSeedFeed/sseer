@@ -27,6 +27,10 @@ impl Str {
         Str::from_utf8(bytes)
     }
 
+    pub const fn from_static(str: &'static str) -> Str {
+        unsafe { Str::from_utf8_unchecked(Bytes::from_static(str.as_bytes())) }
+    }
+
     pub fn copy_from_str(str: &str) -> Str {
         let bytes = Bytes::copy_from_slice(str.as_bytes());
         unsafe { Str::from_utf8_unchecked(bytes) }
@@ -114,7 +118,7 @@ impl Hash for Str {
 
 impl From<&'static str> for Str {
     fn from(value: &'static str) -> Self {
-        unsafe { Str::from_utf8_unchecked(Bytes::from_static(value.as_bytes())) }
+        Str::from_static(value)
     }
 }
 
