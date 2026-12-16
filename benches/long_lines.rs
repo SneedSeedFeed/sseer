@@ -4,6 +4,10 @@ use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, 
 use futures::{TryStreamExt, stream};
 use std::hint::black_box;
 
+// the default allocator on Windows is slow enough to drown out everything else
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 const DATA_SIZE: usize = 8 * 1024 * 1024; // 8 MB
 
 fn build_chunks(num_chunks: usize) -> Vec<Result<String, ()>> {

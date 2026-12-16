@@ -54,8 +54,43 @@ These benchmarks run the full stream implementation across some sample events in
 | ai_stream | line-aligned | 201.2µs | 64.0µs (**3.1x**) |
 | evenish_distribution | unaligned | 51.5µs | 32.8µs (**1.6x**) |
 
+### json_stream
+These compare deserializing a JSON array into `String`s with `serde_json::from_str` against `JsonStr`s with `json_stream::from_str`, run with `cargo bench --bench json_stream --features json`. `JsonStr` slices out of the event it came from rather than copying, unless the string contains an escape such as `\n`. Each table varies one thing, otherwise it's 32 strings of 64 bytes with no escapes.
+
+`JsonStr` swaps an allocation for a reference count, so how it does comes down to the allocator. The benches use mimalloc, and I've included the Windows default allocator for comparison. With mimalloc it only pays off for long strings, so reach for it to cut allocations rather than expecting it to always be faster.
+
+How many of the strings contain an escape:
+
+| Escaped | String (mimalloc) | JsonStr (mimalloc) | String (Windows) | JsonStr (Windows) |
+|---|---|---|---|---|
+| 0% | 562ns | 609ns (**0.9x**) | 1.31µs | 810ns (**1.6x**) |
+| 25% | 645ns | 658ns (**1.0x**) | 1.39µs | 902ns (**1.5x**) |
+| 50% | 684ns | 685ns (**1.0x**) | 1.44µs | 1.20µs (**1.2x**) |
+| 75% | 731ns | 728ns (**1.0x**) | 1.52µs | 1.40µs (**1.1x**) |
+| 100% | 748ns | 753ns (**1.0x**) | 1.85µs | 1.53µs (**1.2x**) |
+
+Length of each string:
+
+| Length | String (mimalloc) | JsonStr (mimalloc) | String (Windows) | JsonStr (Windows) |
+|---|---|---|---|---|
+| 8 | 400ns | 546ns (**0.7x**) | 1.37µs | 529ns (**2.6x**) |
+| 64 | 573ns | 618ns (**0.9x**) | 1.27µs | 682ns (**1.9x**) |
+| 512 | 1.61µs | 1.59µs (**1.0x**) | 2.64µs | 1.71µs (**1.5x**) |
+| 4096 | 10.9µs | 9.56µs (**1.1x**) | 11.3µs | 9.69µs (**1.2x**) |
+| 32768 | 83.8µs | 71.7µs (**1.2x**) | 96.9µs | 71.0µs (**1.4x**) |
+
+Number of strings:
+
+| Strings | String (mimalloc) | JsonStr (mimalloc) | String (Windows) | JsonStr (Windows) |
+|---|---|---|---|---|
+| 1 | 28.7ns | 28.9ns (**1.0x**) | 64.7ns | 44.8ns (**1.4x**) |
+| 8 | 140.6ns | 158.0ns (**0.9x**) | 331.9ns | 188.3ns (**1.8x**) |
+| 64 | 1.07µs | 1.21µs (**0.9x**) | 2.50µs | 1.26µs (**2.0x**) |
+| 512 | 7.85µs | 9.30µs (**0.8x**) | 18.0µs | 9.20µs (**2.0x**) |
+| 4096 | 65.9µs | 73.9µs (**0.9x**) | 131.7µs | 72.7µs (**1.8x**) |
+
 ### Memory
-This is available under the example with `cargo run --example memory_usage --features std`. I just use a global allocator that tracks calls to alloc and stores some stats, it's probably not perfectly accurate but hopefully it lets you get the gist. The main advantage `sseer` has over `eventsource-stream` is that we use `bytes::Bytes` as much as possible to reduce allocation, and we also avoid allocating a buffer for the data line in cases where there's only one data line. Because the stream accepts anything `Into<Bytes>` (so `bytes::Bytes` and `Vec<u8>` convert for free), we slice events straight out of the incoming chunk and avoid allocating any time a stream item completes a line, hence why the line-aligned case looks so good for us
+This is available under the example with `cargo run --example memory_usage --features json`. I just use a global allocator that tracks calls to alloc and stores some stats, it's probably not perfectly accurate but hopefully it lets you get the gist. The main advantage `sseer` has over `eventsource-stream` is that we use `bytes::Bytes` as much as possible to reduce allocation, and we also avoid allocating a buffer for the data line in cases where there's only one data line. Because the stream accepts anything `Into<Bytes>` (so `bytes::Bytes` and `Vec<u8>` convert for free), we slice events straight out of the incoming chunk and avoid allocating any time a stream item completes a line, hence why the line-aligned case looks so good for us
 
 | Workload | Chunking | Metric | eventsource-stream | sseer |
 |---|---|---|---|---|
@@ -71,3 +106,21 @@ This is available under the example with `cargo run --example memory_usage --fea
 | ai_stream | line-aligned | alloc calls | 3,576 | 0 (**∞**) |
 | ai_stream | line-aligned | total bytes | 515.3 KiB | 0 B (**∞**) |
 | ai_stream | line-aligned | peak live | 7.3 KiB | 0 B (**∞**) |
+
+For `JsonStr` against `String` we use the 464 events in ai_stream that are complete JSON, and the escaped version puts a newline in every delta. When every event is dropped before the next:
+
+| Workload | Chunking | Metric | String | JsonStr |
+|---|---|---|---|---|
+| ai_stream | unaligned (16KiB) | alloc calls | 1,396 | 4 (**349.0x**) |
+| ai_stream | unaligned (16KiB) | total bytes | 101.5 KiB | 48.5 KiB (**2.1x**) |
+| ai_stream | unaligned (16KiB) | peak live | 48.4 KiB | 48.4 KiB (**1.0x**) |
+| ai_stream (escaped) | unaligned (16KiB) | alloc calls | 2,324 | 1,396 (**1.7x**) |
+| ai_stream (escaped) | unaligned (16KiB) | total bytes | 140.2 KiB | 121.7 KiB (**1.2x**) |
+| ai_stream (escaped) | unaligned (16KiB) | peak live | 48.3 KiB | 48.3 KiB (**1.0x**) |
+
+The catch is that a `JsonStr` keeps the entire chunk it came from alive. This is how much is still live if you hold on to every delta, so use `String` or call `detach` for anything you intend to keep:
+
+| Workload | Chunking | String | JsonStr | JsonStr, detached |
+|---|---|---|---|---|
+| ai_stream | unaligned (128B) | 46.4 KiB | 167.4 KiB (**0.3x**) | 50.4 KiB (**0.9x**) |
+| ai_stream | unaligned (16KiB) | 46.4 KiB | 116.0 KiB (**0.4x**) | 50.4 KiB (**0.9x**) |
