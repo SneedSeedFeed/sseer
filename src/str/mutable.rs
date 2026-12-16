@@ -24,7 +24,7 @@ impl AsRef<str> for StrMut {
 impl StrMut {
     /// # Safety
     /// Caller must ensure `bytes` contains only valid UTF-8
-    pub unsafe fn from_utf8_unchecked(bytes: BytesMut) -> StrMut {
+    pub const unsafe fn from_utf8_unchecked(bytes: BytesMut) -> StrMut {
         StrMut(bytes)
     }
 
@@ -32,7 +32,7 @@ impl StrMut {
         self.0
     }
 
-    pub fn as_inner(&self) -> &BytesMut {
+    pub const fn as_inner(&self) -> &BytesMut {
         &self.0
     }
 

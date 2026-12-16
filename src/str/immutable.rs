@@ -9,7 +9,7 @@ pub struct Str(Bytes);
 impl Str {
     /// # Safety
     /// Caller must ensure `bytes` contains only valid UTF-8
-    pub unsafe fn from_utf8_unchecked(bytes: Bytes) -> Str {
+    pub const unsafe fn from_utf8_unchecked(bytes: Bytes) -> Str {
         Str(bytes)
     }
 
@@ -17,7 +17,7 @@ impl Str {
         self.0
     }
 
-    pub fn as_inner(&self) -> &Bytes {
+    pub const fn as_inner(&self) -> &Bytes {
         &self.0
     }
 
