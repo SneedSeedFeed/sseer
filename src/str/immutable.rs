@@ -207,7 +207,7 @@ impl From<Str> for Box<[u8]> {
 impl From<Cow<'static, str>> for Str {
     fn from(value: Cow<'static, str>) -> Self {
         match value {
-            Cow::Borrowed(s) => Self::copy_from_str(s),
+            Cow::Borrowed(s) => Self::from_static(s),
             Cow::Owned(s) => Self::from(s),
         }
     }
