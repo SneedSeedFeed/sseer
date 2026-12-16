@@ -51,6 +51,16 @@ impl Str {
     pub fn is_unique(&self) -> bool {
         self.0.is_unique()
     }
+
+    /// Create a copy of `Self`
+    pub fn detach(&self) -> Str {
+        Str::copy_from_str(self)
+    }
+
+    /// Replace self with a detached copy
+    pub fn detach_in_place(&mut self) {
+        *self = Str::copy_from_str(self)
+    }
 }
 
 impl core::fmt::Debug for Str {
