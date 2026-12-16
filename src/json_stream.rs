@@ -159,7 +159,7 @@ where
 
 thread_local! { static CURRENT_BACKING: Cell<*const Str> = const { Cell::new(core::ptr::null()) } }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct JsonStr(pub Str);
 
 impl core::fmt::Display for JsonStr {

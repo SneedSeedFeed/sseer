@@ -1,0 +1,173 @@
+use core::{borrow::Borrow, hash::Hash, ops::Deref};
+
+use bytes::{Bytes, BytesMut};
+
+use crate::str::mutable::StrMut;
+
+pub struct Str(Bytes);
+
+impl Str {
+    /// # Safety
+    /// Caller must ensure `bytes` contains only valid UTF-8
+    pub unsafe fn from_utf8_unchecked(bytes: Bytes) -> Str {
+        Str(bytes)
+    }
+
+    pub fn into_inner(self) -> Bytes {
+        self.0
+    }
+
+    pub fn as_inner(&self) -> &Bytes {
+        &self.0
+    }
+
+    pub fn is_unique(&self) -> bool {
+        self.0.is_unique()
+    }
+}
+
+impl core::fmt::Debug for Str {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("Str").field(&self.deref()).finish()
+    }
+}
+
+impl core::fmt::Display for Str {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self)
+    }
+}
+
+impl Clone for Str {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl Default for Str {
+    fn default() -> Self {
+        Str(Bytes::new())
+    }
+}
+
+impl Deref for Str {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        // SAFETY: Str is guaranteed to always contain valid UTF-8
+        unsafe { str::from_utf8_unchecked(&self.0) }
+    }
+}
+
+impl AsRef<str> for Str {
+    fn as_ref(&self) -> &str {
+        self.deref()
+    }
+}
+
+impl AsRef<[u8]> for Str {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl AsRef<Bytes> for Str {
+    fn as_ref(&self) -> &Bytes {
+        &self.0
+    }
+}
+
+impl Borrow<str> for Str {
+    fn borrow(&self) -> &str {
+        self.deref()
+    }
+}
+
+impl Hash for Str {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.deref().hash(state);
+    }
+}
+
+impl From<&'static str> for Str {
+    fn from(value: &'static str) -> Self {
+        unsafe { Str::from_utf8_unchecked(Bytes::from_static(value.as_bytes())) }
+    }
+}
+
+impl From<Box<str>> for Str {
+    fn from(value: Box<str>) -> Self {
+        let utf8_bytes = value.into_boxed_bytes();
+        let bytes = Bytes::from(utf8_bytes);
+
+        unsafe { Str::from_utf8_unchecked(bytes) }
+    }
+}
+
+impl From<StrMut> for Str {
+    fn from(value: StrMut) -> Self {
+        value.freeze()
+    }
+}
+
+impl From<Str> for String {
+    fn from(value: Str) -> Self {
+        let vec = Vec::<u8>::from(value.into_inner());
+        unsafe { String::from_utf8_unchecked(vec) }
+    }
+}
+
+impl From<String> for Str {
+    fn from(value: String) -> Self {
+        unsafe { Str::from_utf8_unchecked(Bytes::from(value)) }
+    }
+}
+
+impl<T> FromIterator<T> for Str
+where
+    String: FromIterator<T>,
+{
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        String::from_iter(iter).into()
+    }
+}
+
+// like having a T: AsRef<R> bound without the orphan rule threatening my life
+macro_rules! impl_generic_as_ref {
+    ($target:ty => [$($ty:ty),*]) => {
+        $(
+            impl PartialEq<$ty> for Str {
+                fn eq(&self, other: &$ty) -> bool {
+                    <Self as AsRef<$target>>::as_ref(self).eq(<$ty as AsRef<$target>>::as_ref(other))
+                }
+            }
+
+            impl PartialOrd<$ty> for Str {
+                fn partial_cmp(&self, rhs: &$ty) -> Option<core::cmp::Ordering> {
+                    <Self as AsRef<$target>>::as_ref(self).partial_cmp(<$ty as AsRef<$target>>::as_ref(rhs))
+                }
+            }
+        )*
+    };
+}
+
+impl_generic_as_ref!(str => [StrMut, &str, str, String, Box<str>]);
+impl_generic_as_ref!([u8] => [&[u8], [u8], Vec<u8>, Box<[u8]>, Bytes, BytesMut]);
+
+impl PartialEq<Str> for Str {
+    fn eq(&self, other: &Str) -> bool {
+        <Self as AsRef<str>>::as_ref(self).eq(<Str as AsRef<str>>::as_ref(other))
+    }
+}
+impl Eq for Str {}
+
+impl PartialOrd<Str> for Str {
+    fn partial_cmp(&self, rhs: &Str) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(rhs))
+    }
+}
+impl Ord for Str {
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        <Self as AsRef<str>>::as_ref(self).cmp(<Self as AsRef<str>>::as_ref(other))
+    }
+}

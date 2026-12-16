@@ -112,6 +112,7 @@ pub mod parser;
 #[cfg(feature = "reqwest")]
 pub mod reqwest;
 pub mod retry;
+pub mod str;
 pub mod utf8_stream;
 
 #[cfg(feature = "serde")]
