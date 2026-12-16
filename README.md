@@ -43,7 +43,7 @@ This can save a lot of allocations, but can also be slower. Shorter strings, a g
 If you want to use `JsonStr` but you're accessing the event stream directly already, `json_stream::from_str` works like `serde_json::from_str` but allows `JsonStr` to leverage the allocation.
 
 ## No `std`?
-Yes, without the `reqwest` feature it's all no_std. 
+By default yes, however enabling `std` (obviously), `reqwest` or `json` will disable no_std.
 
 ## Benches
 Benches were run on my personal computer with 96GB of 6000Mhz DDR5 + Ryzen 9 9950X3D. We benchmark against eventsource-stream as a baseline since that's the main competitor and the inspiration I hoped to do better than, and the ratios are compared to it. Sadly, my computer is a windows machine and the default allocator is so bad it can swing tests heavily in favour of implementations that don't allocate much like `sseer` so in 0.4.x (and onwards) benchmarks have been regenerated with the lovely `mimalloc` to help close that gap and keep it fair.
