@@ -11,8 +11,9 @@ use core::{
 
 use bytes::{Bytes, BytesMut};
 
-use crate::str::mutable::StrMut;
+use crate::str::{mutable::StrMut, shared::impl_generic_as_ref};
 
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Str(Bytes);
 
 impl Str {
@@ -82,18 +83,6 @@ impl core::fmt::Debug for Str {
 impl core::fmt::Display for Str {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.deref().fmt(f)
-    }
-}
-
-impl Clone for Str {
-    fn clone(&self) -> Self {
-        Self(self.0.clone())
-    }
-}
-
-impl Default for Str {
-    fn default() -> Self {
-        Str(Bytes::new())
     }
 }
 
@@ -260,57 +249,8 @@ where
     }
 }
 
-// like having a T: AsRef<R> bound without the orphan rule threatening my life
-macro_rules! impl_generic_as_ref {
-    ($target:ty => [$($ty:ty),*]) => {
-        $(
-            impl PartialEq<$ty> for Str {
-                fn eq(&self, other: &$ty) -> bool {
-                    <Self as AsRef<$target>>::as_ref(self).eq(<$ty as AsRef<$target>>::as_ref(other))
-                }
-            }
-
-            impl PartialEq<Str> for $ty {
-                fn eq(&self, other: &Str) -> bool {
-                    <Self as AsRef<$target>>::as_ref(self).eq(<Str as AsRef<$target>>::as_ref(other))
-                }
-            }
-
-            impl PartialOrd<$ty> for Str {
-                fn partial_cmp(&self, rhs: &$ty) -> Option<core::cmp::Ordering> {
-                    <Self as AsRef<$target>>::as_ref(self).partial_cmp(<$ty as AsRef<$target>>::as_ref(rhs))
-                }
-            }
-
-            impl PartialOrd<Str> for $ty {
-                fn partial_cmp(&self, rhs: &Str) -> Option<core::cmp::Ordering> {
-                    <Self as AsRef<$target>>::as_ref(self).partial_cmp(<Str as AsRef<$target>>::as_ref(rhs))
-                }
-            }
-        )*
-    };
-}
-
-impl_generic_as_ref!(str => [StrMut, &str, str, String, Box<str>, Arc<str>, Rc<str>, &mut str, Cow<'_, str>]);
-impl_generic_as_ref!([u8] => [&[u8], [u8], Vec<u8>, Box<[u8]>, Bytes, BytesMut, Arc<[u8]>, Rc<[u8]>, &mut [u8], Cow<'_, [u8]>]);
-
-impl PartialEq<Str> for Str {
-    fn eq(&self, other: &Str) -> bool {
-        <Self as AsRef<str>>::as_ref(self).eq(<Str as AsRef<str>>::as_ref(other))
-    }
-}
-impl Eq for Str {}
-
-impl PartialOrd<Str> for Str {
-    fn partial_cmp(&self, rhs: &Str) -> Option<core::cmp::Ordering> {
-        Some(self.cmp(rhs))
-    }
-}
-impl Ord for Str {
-    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
-        <Self as AsRef<str>>::as_ref(self).cmp(<Self as AsRef<str>>::as_ref(other))
-    }
-}
+impl_generic_as_ref!(Str, str => [StrMut, &str, str, String, Box<str>, Arc<str>, Rc<str>, &mut str, Cow<'_, str>]);
+impl_generic_as_ref!(Str, [u8] => [&[u8], [u8], Vec<u8>, Box<[u8]>, Bytes, BytesMut, Arc<[u8]>, Rc<[u8]>, &mut [u8], Cow<'_, [u8]>]);
 
 impl TryFrom<Bytes> for Str {
     type Error = Utf8Error;
@@ -347,5 +287,47 @@ where
 
     fn index(&self, index: I) -> &Self::Output {
         self.deref().index(index)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use super::*;
+    use std::{
+        collections::HashMap,
+        format,
+        hash::{BuildHasher, RandomState},
+    };
+
+    #[test]
+    fn hash_matches_str() {
+        let state = RandomState::new();
+        assert_eq!(state.hash_one(Str::from("👍 hi")), state.hash_one("👍 hi"));
+
+        let map = HashMap::from([(Str::from("key"), 1)]);
+        assert_eq!(map.get("key"), Some(&1));
+    }
+
+    #[test]
+    fn formatting_matches_str() {
+        let s = Str::from("a\"\n👍");
+        assert_eq!(
+            format!("{s}|{s:?}|{s:>5}"),
+            format!("{0}|{0:?}|{0:>5}", "a\"\n👍")
+        );
+    }
+
+    #[test]
+    fn ordering_matches_str() {
+        let strs = ["", "a", "aa", "b", "é", "👍", "\u{ffff}"];
+        for a in strs {
+            for b in strs {
+                let (str_a, str_b) = (Str::from(a), Str::from(b));
+                assert_eq!(str_a.cmp(&str_b), a.cmp(b));
+                assert_eq!(str_a == str_b, a == b);
+            }
+        }
     }
 }
