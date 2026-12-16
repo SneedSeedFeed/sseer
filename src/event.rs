@@ -47,6 +47,36 @@ impl<'de> serde_core::Deserialize<'de> for Event {
                     "a map containing the keys: `event`, `data`, `id` and optionally `retry`",
                 )
             }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde_core::de::MapAccess<'de>,
+            {
+                use serde_core::de::Error;
+                let mut event: Option<Str> = None;
+                let mut data: Option<Str> = None;
+                let mut id: Option<Str> = None;
+                let mut retry: Option<Duration> = None;
+
+                while let Some(key) = map.next_key::<&str>()? {
+                    match key {
+                        "event" => event = Some(map.next_value()?),
+                        "data" => data = Some(map.next_value()?),
+                        "id" => id = Some(map.next_value()?),
+                        "retry" => retry = Some(map.next_value()?),
+                        _ => {
+                            map.next_value::<serde_core::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+
+                Ok(Event {
+                    event: event.ok_or_else(|| A::Error::missing_field("event"))?,
+                    data: data.ok_or_else(|| A::Error::missing_field("data"))?,
+                    id: id.ok_or_else(|| A::Error::missing_field("id"))?,
+                    retry,
+                })
+            }
         }
         deserializer.deserialize_map(Vis)
     }
