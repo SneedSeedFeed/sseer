@@ -1,4 +1,5 @@
 use crate::event::Event;
+use bytes_utils::Str;
 use core::{
     error::Error,
     fmt::Display,
@@ -108,6 +109,8 @@ where
         })))
     }
 }
+
+thread_local! { static CURRENT_BACKING: *const Str = const { core::ptr::null()} }
 
 impl<T, S, E> Stream for JsonStream<T, S, serde_path_to_error::Error<serde_json::Error>>
 where
