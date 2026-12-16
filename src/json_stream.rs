@@ -269,6 +269,6 @@ impl<'de> Deserialize<'de> for JsonStr {
                 Ok(JsonStr(Str::from(v)))
             }
         }
-        deserializer.deserialize_str(Vis)
+        deserializer.deserialize_string(Vis)
     }
 }
