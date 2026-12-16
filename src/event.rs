@@ -398,4 +398,91 @@ mod tests {
             assert!(serde_json::from_str::<Event>(json).is_err(), "{json}");
         }
     }
+
+    // `bytes_utils::Str` serializes as a string but asks for a byte buffer when deserializing, which formats that
+    // strictly separate the two (like CBOR) refuse. These tests cover `DeserStr`, which asks for a string instead
+    mod cbor_strings {
+        use super::*;
+        use crate::event::str_vis::DeserStr;
+        use serde::{Deserialize, Deserializer, Serialize, de::Visitor};
+
+        // either side of ciborium's 4096 byte scratch buffer, which its `deserialize_str` can't read past
+        const LENGTHS: [usize; 4] = [0, 5, 4096, 4097];
+
+        fn to_cbor(value: &impl Serialize) -> Vec<u8> {
+            let mut buf = Vec::new();
+            ciborium::into_writer(value, &mut buf).unwrap();
+            buf
+        }
+
+        fn event_with_len(len: usize) -> Event {
+            Event {
+                event: Str::from("e".repeat(len)),
+                data: Str::from("d".repeat(len)),
+                id: Str::from("i".repeat(len)),
+                retry: None,
+            }
+        }
+
+        // ciborium only deserializes structs from maps, so this makes it use `visit_seq` instead
+        struct EventFromSeq(Event);
+
+        impl<'de> Deserialize<'de> for EventFromSeq {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                struct AsSeq<D>(D);
+
+                impl<'de, D: Deserializer<'de>> Deserializer<'de> for AsSeq<D> {
+                    type Error = D::Error;
+
+                    fn deserialize_any<V: Visitor<'de>>(
+                        self,
+                        visitor: V,
+                    ) -> Result<V::Value, D::Error> {
+                        self.0.deserialize_seq(visitor)
+                    }
+
+                    serde::forward_to_deserialize_any! {
+                        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+                        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+                        tuple_struct map struct enum identifier ignored_any
+                    }
+                }
+
+                Event::deserialize(AsSeq(deserializer)).map(Self)
+            }
+        }
+
+        #[test]
+        fn deser_str() {
+            for len in LENGTHS {
+                let string = "a".repeat(len);
+                let bytes = to_cbor(&string);
+                let DeserStr(out) = ciborium::from_reader(&bytes[..])
+                    .unwrap_or_else(|e| panic!("length {len}: {e}"));
+                assert_eq!(out, string);
+            }
+        }
+
+        #[test]
+        fn event_from_map() {
+            for len in LENGTHS {
+                let event = event_with_len(len);
+                let bytes = to_cbor(&event);
+                let out: Event = ciborium::from_reader(&bytes[..])
+                    .unwrap_or_else(|e| panic!("length {len}: {e}"));
+                assert_eq!(out, event);
+            }
+        }
+
+        #[test]
+        fn event_from_seq() {
+            for len in LENGTHS {
+                let event = event_with_len(len);
+                let bytes = to_cbor(&(&*event.event, &*event.data, &*event.id, event.retry));
+                let EventFromSeq(out) = ciborium::from_reader(&bytes[..])
+                    .unwrap_or_else(|e| panic!("length {len}: {e}"));
+                assert_eq!(out, event);
+            }
+        }
+    }
 }
