@@ -105,7 +105,7 @@ macro_rules! impl_generic_as_ref {
     };
 }
 
-pub(super) use impl_generic_as_ref;
+pub(crate) use impl_generic_as_ref;
 
 #[cfg(test)]
 mod tests {

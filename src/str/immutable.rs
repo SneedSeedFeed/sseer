@@ -33,9 +33,11 @@ impl Str {
 
     /// Wraps `bytes` without copying if they are valid UTF-8.
     pub fn from_utf8(bytes: Bytes) -> Result<Str, Utf8Error> {
-        str::from_utf8(&bytes)
-            .map(drop)
-            .map(|_| unsafe { Str::from_utf8_unchecked(bytes) })
+        match str::from_utf8(&bytes) {
+            // SAFETY: We just checked the bytes are valid UTF-8
+            Ok(_) => Ok(unsafe { Str::from_utf8_unchecked(bytes) }),
+            Err(e) => Err(e),
+        }
     }
 
     /// Wraps the contents of `owner` without copying if they are valid UTF-8, see [`Bytes::from_owner`].
@@ -114,6 +116,17 @@ impl Str {
     pub fn slice_ref(&self, subset: &str) -> Str {
         // SAFETY: the returned bytes are exactly those of `subset`, which is a str
         unsafe { Str::from_utf8_unchecked(self.0.slice_ref(subset.as_bytes())) }
+    }
+
+    /// Like [`Str::slice_ref`] but returns `None` instead of panicking if `subset` is not contained within `self`.
+    pub fn try_slice_ref(&self, subset: &str) -> Option<Str> {
+        if subset.is_empty() {
+            return Some(Str::new());
+        }
+
+        let outer = self.as_bytes().as_ptr_range();
+        let inner = subset.as_bytes().as_ptr_range();
+        (outer.start <= inner.start && inner.end <= outer.end).then(|| self.slice_ref(subset))
     }
 
     /// Converts into a [`StrMut`] without copying if [unique](Str::is_unique), otherwise gives `self` back. Use
@@ -409,6 +422,19 @@ mod tests {
     #[should_panic]
     fn slice_ref_rejects_foreign_str() {
         let _ = Str::from(String::from("hello")).slice_ref("hello");
+    }
+
+    #[test]
+    fn try_slice_ref_rejects_foreign_str() {
+        let s = Str::from(String::from("a👍b"));
+        let inner = s.slice(1..5);
+        assert_eq!(s.try_slice_ref(&s).unwrap().as_ptr(), s.as_ptr());
+        assert_eq!(s.try_slice_ref(&s[1..5]).unwrap().as_ptr(), inner.as_ptr());
+        assert_eq!(s.try_slice_ref("").unwrap(), "");
+        assert!(s.try_slice_ref("a👍b").is_none());
+        // same allocation, but sticking out of either end of `inner`
+        assert!(inner.try_slice_ref(&s[..5]).is_none());
+        assert!(inner.try_slice_ref(&s[1..]).is_none());
     }
 
     #[test]

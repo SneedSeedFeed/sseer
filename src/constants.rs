@@ -18,7 +18,7 @@ pub(crate) const BOM: &[u8; BOM_LEN] = &{
     buf
 };
 
-/// Empty instance of [`Str`], from an &'static ""
-pub(crate) const EMPTY_STR: Str = Str::from_static("");
+/// Empty instance of [`Str`]
+pub(crate) const EMPTY_STR: Str = Str::new();
 /// Empty instance of [`Str`] containing the default contents of [`Event::event`][crate::event::Event::event]
 pub(crate) const MESSAGE_STR: Str = Str::from_static("message");

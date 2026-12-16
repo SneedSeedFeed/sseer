@@ -52,15 +52,8 @@ pub enum ValidatedEventLine {
     },
 }
 
-fn validate_bytes(val: Bytes) -> Result<Str, Utf8Error> {
-    match str::from_utf8(val.as_ref()) {
-        Ok(_) => Ok(unsafe { Str::from_utf8_unchecked(val) }),
-        Err(e) => Err(e),
-    }
-}
-
 impl RawEventLineOwned {
-    pub fn validate(self) -> Result<ValidatedEventLine, core::str::Utf8Error> {
+    pub fn validate(self) -> Result<ValidatedEventLine, Utf8Error> {
         match self {
             RawEventLineOwned::Comment => Ok(ValidatedEventLine::Comment),
             RawEventLineOwned::Empty => Ok(ValidatedEventLine::Empty),
@@ -76,10 +69,7 @@ impl RawEventLineOwned {
                     _ => FieldName::Ignored,
                 };
 
-                let field_value = match field_value {
-                    Some(b) => Some(validate_bytes(b)?),
-                    None => None,
-                };
+                let field_value = field_value.map(Str::from_utf8).transpose()?;
 
                 Ok(ValidatedEventLine::Field {
                     field_name,

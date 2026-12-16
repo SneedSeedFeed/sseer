@@ -51,14 +51,12 @@ impl EventBuilderDataBuffer {
             EventBuilderDataBuffer::Uninit => *self = EventBuilderDataBuffer::Immutable(str),
             EventBuilderDataBuffer::Immutable(immutable_buf) => {
                 let len = immutable_buf.len() + 1 + str.len(); // immutable buf + '\n' + str
-                let mut buf = BytesMut::with_capacity(len);
+                let mut buf = StrMut::with_capacity(len);
 
-                buf.extend_from_slice(immutable_buf.as_bytes());
-                buf.put_u8(b'\n');
-                buf.extend_from_slice(str.as_bytes());
+                buf.push_str(immutable_buf);
+                buf.push('\n');
+                buf.push_str(&str);
 
-                // Safety: We pushed two valid utf8 Str and a newline, all valid utf8
-                let buf = unsafe { StrMut::from_utf8_unchecked(buf) };
                 *self = EventBuilderDataBuffer::Mutable(buf)
             }
             EventBuilderDataBuffer::Mutable(mutable_buf) => {
