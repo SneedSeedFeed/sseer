@@ -224,7 +224,7 @@ macro_rules! impl_try_from {
                 type Error = Utf8Error;
 
                 fn try_from(value: $ty) -> Result<Self, Self::Error> {
-                    match std::str::from_utf8(value.as_ref()) {
+                    match core::str::from_utf8(value.as_ref()) {
                         Ok(_) => Ok(unsafe { Str::from_utf8_unchecked(Bytes::from(value)) }),
                         Err(e) => Err(e)
                     }
