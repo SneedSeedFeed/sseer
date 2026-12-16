@@ -14,7 +14,7 @@ use bytes::{Bytes, BytesMut};
 use crate::str::{immutable::Str, shared::impl_generic_as_ref};
 
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct StrMut(BytesMut);
+pub struct StrMut(pub(super) BytesMut);
 
 impl StrMut {
     pub fn new() -> StrMut {
@@ -68,6 +68,37 @@ impl StrMut {
 
     pub fn as_mut_str(&mut self) -> &mut str {
         self.deref_mut()
+    }
+
+    /// Returns the number of bytes the string can hold without reallocating.
+    pub fn capacity(&self) -> usize {
+        self.0.capacity()
+    }
+
+    /// Reserves capacity for at least `additional` more bytes. May reclaim space from the underlying buffer instead of
+    /// allocating, see [`BytesMut::reserve`].
+    pub fn reserve(&mut self, additional: usize) {
+        self.0.reserve(additional);
+    }
+
+    /// Like [`StrMut::reserve`] but never allocates, returns whether there is now enough capacity. See
+    /// [`BytesMut::try_reclaim`].
+    #[must_use = "the capacity is not guaranteed unless this returns true"]
+    pub fn try_reclaim(&mut self, additional: usize) -> bool {
+        self.0.try_reclaim(additional)
+    }
+
+    /// Takes the current contents, leaving `self` empty but holding on to any spare capacity. Equivalent to
+    /// [`BytesMut::split`], named differently so it doesn't shadow [`str::split`].
+    #[must_use = "consider `clear` if you don't need the contents"]
+    pub fn split_built(&mut self) -> StrMut {
+        StrMut(self.0.split())
+    }
+
+    /// Appends `other`. O(1) if the two were contiguous and came from the same allocation, e.g. via [`StrMut::split_off`], otherwise copies.
+    /// For more information, see [`BytesMut::unsplit`]
+    pub fn unsplit(&mut self, other: StrMut) {
+        self.0.unsplit(other.0);
     }
 
     pub fn push_str(&mut self, str: &str) {
@@ -378,15 +409,19 @@ macro_rules! impl_extend_str {
             }
         )*
     };
+    ('a [$($ty:ty),*]) => {
+        $(
+            impl<'a> Extend<$ty> for StrMut {
+                fn extend<I: IntoIterator<Item = $ty>>(&mut self, iter: I) {
+                    iter.into_iter().for_each(|s| self.push_str(&s));
+                }
+            }
+        )*
+    }
 }
 
 impl_extend_str!([String, Box<str>, Str]);
-
-impl<'a> Extend<&'a str> for StrMut {
-    fn extend<I: IntoIterator<Item = &'a str>>(&mut self, iter: I) {
-        iter.into_iter().for_each(|s| self.push_str(s));
-    }
-}
+impl_extend_str!('a [&'a String, &'a str, &'a Str]);
 
 impl<'a> Extend<Cow<'a, str>> for StrMut {
     fn extend<I: IntoIterator<Item = Cow<'a, str>>>(&mut self, iter: I) {
@@ -488,6 +523,30 @@ mod tests {
 
         assert_eq!(StrMut::from_iter(["a", "b"]), "ab");
         assert_eq!(['a', '👍'].iter().collect::<StrMut>(), "a👍");
+    }
+
+    #[test]
+    fn split_built_keeps_spare_capacity() {
+        let mut s = StrMut::with_capacity(16);
+        s.push_str("hello");
+        let built = s.split_built();
+        assert_eq!((&*built, &*s), ("hello", ""));
+        assert!(s.capacity() >= 11);
+        s.push_str("world");
+        assert_eq!((&*built, &*s), ("hello", "world"));
+    }
+
+    #[test]
+    fn unsplit_rejoins() {
+        let mut s = StrMut::from("a👍b");
+        let ptr = s.as_ptr();
+        let tail = s.split_off(5);
+        s.unsplit(tail);
+        assert_eq!(s, "a👍b");
+        assert_eq!(s.as_ptr(), ptr);
+
+        s.unsplit(StrMut::from("c"));
+        assert_eq!(s, "a👍bc");
     }
 
     #[test]

@@ -14,9 +14,13 @@ use bytes::{Bytes, BytesMut};
 use crate::str::{mutable::StrMut, shared::impl_generic_as_ref};
 
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Str(Bytes);
+pub struct Str(pub(super) Bytes);
 
 impl Str {
+    pub const fn new() -> Str {
+        Str::from_static("")
+    }
+
     /// # Safety
     /// Caller must ensure `bytes` contains only valid UTF-8
     pub const unsafe fn from_utf8_unchecked(bytes: Bytes) -> Str {
@@ -61,6 +65,52 @@ impl Str {
 
     pub fn is_unique(&self) -> bool {
         self.0.is_unique()
+    }
+
+    /// Returns the given range of `self` as an owned [`Str`] sharing the same allocation.
+    ///
+    /// O(1), but keeps the entire allocation alive. See [`Str::detach`] if that's a problem.
+    ///
+    /// # Panics
+    /// If the range is out of bounds or does not lie on char boundaries.
+    #[track_caller]
+    pub fn slice<R>(&self, range: R) -> Str
+    where
+        str: Index<R, Output = str>,
+    {
+        self.slice_ref(&self[range])
+    }
+
+    /// Turns a `&str` borrowed from `self` into an owned [`Str`] sharing the same allocation. Useful for getting a
+    /// [`Str`] out of any method on [`str`] that returns a subslice.
+    ///
+    /// O(1), but keeps the entire allocation alive. See [`Str::detach`] if that's a problem.
+    ///
+    /// ```
+    /// # use sseer::str::Str;
+    /// let s = Str::from_static("  hello world ");
+    /// assert_eq!(s.slice_ref(s.trim()), "hello world");
+    ///
+    /// let words: Vec<Str> = s.split_whitespace().map(|word| s.slice_ref(word)).collect();
+    /// assert_eq!(words, ["hello", "world"]);
+    /// ```
+    ///
+    /// # Panics
+    /// If `subset` is not contained within `self`. Empty strings are always accepted.
+    #[track_caller]
+    pub fn slice_ref(&self, subset: &str) -> Str {
+        // SAFETY: the returned bytes are exactly those of `subset`, which is a str
+        unsafe { Str::from_utf8_unchecked(self.0.slice_ref(subset.as_bytes())) }
+    }
+
+    /// Converts into a [`StrMut`] without copying if `self` is the only handle to its entire underlying buffer,
+    /// otherwise gives `self` back. Use [`StrMut::from`] to fall back to copying.
+    pub fn try_into_mut(self) -> Result<StrMut, Str> {
+        match self.0.try_into_mut() {
+            // SAFETY: Str is guaranteed to always contain valid UTF-8
+            Ok(bytes) => Ok(unsafe { StrMut::from_utf8_unchecked(bytes) }),
+            Err(bytes) => Err(Str(bytes)),
+        }
     }
 
     /// Create a copy of `Self`
@@ -249,6 +299,20 @@ where
     }
 }
 
+impl<'a> FromIterator<&'a Str> for String {
+    fn from_iter<I: IntoIterator<Item = &'a Str>>(iter: I) -> Self {
+        String::from_iter(iter.into_iter().map(Str::as_str))
+    }
+}
+
+impl FromIterator<Str> for String {
+    fn from_iter<I: IntoIterator<Item = Str>>(iter: I) -> Self {
+        let mut out = String::new();
+        iter.into_iter().for_each(|s| out.push_str(&s));
+        out
+    }
+}
+
 impl_generic_as_ref!(Str, str => [StrMut, &str, str, String, Box<str>, Arc<str>, Rc<str>, &mut str, Cow<'_, str>]);
 impl_generic_as_ref!(Str, [u8] => [&[u8], [u8], Vec<u8>, Box<[u8]>, Bytes, BytesMut, Arc<[u8]>, Rc<[u8]>, &mut [u8], Cow<'_, [u8]>]);
 
@@ -308,6 +372,43 @@ mod tests {
 
         let map = HashMap::from([(Str::from("key"), 1)]);
         assert_eq!(map.get("key"), Some(&1));
+    }
+
+    #[test]
+    fn slicing_shares_the_allocation() {
+        let s = Str::from(String::from("a👍b"));
+        let emoji = s.slice(1..5);
+        assert_eq!(emoji, "👍");
+        assert_eq!(emoji.as_ptr(), s[1..].as_ptr());
+        assert_eq!(s.slice(..), s);
+        assert_eq!(s.slice(6..), "");
+        assert_eq!(s.slice_ref(s.trim_start_matches('a')), "👍b");
+        assert_eq!(s.slice_ref(""), "");
+    }
+
+    #[test]
+    #[should_panic]
+    fn slice_checks_char_boundaries() {
+        let _ = Str::from("👍").slice(1..);
+    }
+
+    #[test]
+    #[should_panic]
+    fn slice_ref_rejects_foreign_str() {
+        let _ = Str::from(String::from("hello")).slice_ref("hello");
+    }
+
+    #[test]
+    fn try_into_mut_only_when_unique() {
+        let s = Str::from(String::from("hello"));
+        let ptr = s.as_ptr();
+        let other = s.clone();
+        let s = s.try_into_mut().unwrap_err();
+        assert_eq!(s, "hello");
+        drop(other);
+        assert_eq!(s.try_into_mut().unwrap().as_ptr(), ptr);
+
+        assert!(Str::from_static("hello").try_into_mut().is_err());
     }
 
     #[test]
