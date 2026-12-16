@@ -173,7 +173,8 @@ thread_local! {
 ///
 /// It swaps an allocation for a reference count, so whether it's faster depends on your allocator. With a slow one (such
 /// as the Windows default) it usually is, with a fast one (such as mimalloc) only strings of several KiB benefit and
-/// short ones are slightly slower than [`String`].
+/// short ones are slightly slower than [`String`]. Your mileage may vary, this was tested on a very modern PC with
+/// fast RAM so if this does better/worse on older machines I don't know.
 ///
 /// Strings containing escapes (such as `\n` or `\"`) have to be unescaped so are always copied, as is everything
 /// deserialized by other means, including [`serde_json::from_str`].
