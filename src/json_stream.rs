@@ -1,6 +1,5 @@
 use crate::{event::Event, str::Str};
 
-use bytes::Bytes;
 use core::{
     cell::Cell,
     error::Error,
@@ -169,7 +168,7 @@ impl core::fmt::Display for JsonStr {
 }
 
 impl Deref for JsonStr {
-    type Target = str; // str deref is probably more useful than bytes_utils::Str
+    type Target = str; // str deref is probably more useful than Str
 
     fn deref(&self) -> &Self::Target {
         &self.0
@@ -209,13 +208,6 @@ fn with_backing<T>(b: &Str, f: impl FnOnce() -> T) -> T {
     f()
 }
 
-// bytes_utils implements From<&str> via its FromIterator impl using an iter::once which just smells funny to me
-fn copy_str(s: &str) -> Str {
-    let bytes = Bytes::copy_from_slice(s.as_bytes());
-    // SAFETY: bytes is guaranteed to be utf-8 because it just came from an &str which was also utf-8
-    unsafe { Str::from_utf8_unchecked(bytes) }
-}
-
 impl<'de> Deserialize<'de> for JsonStr {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -247,10 +239,10 @@ impl<'de> Deserialize<'de> for JsonStr {
                     if in_range {
                         Ok(JsonStr(backing.slice_ref(v)))
                     } else {
-                        Ok(JsonStr(copy_str(v)))
+                        Ok(JsonStr(Str::copy_from_str(v)))
                     }
                 } else {
-                    Ok(JsonStr(copy_str(v)))
+                    Ok(JsonStr(Str::copy_from_str(v)))
                 }
             }
 
@@ -258,14 +250,13 @@ impl<'de> Deserialize<'de> for JsonStr {
             where
                 E: DeError,
             {
-                Ok(JsonStr(copy_str(v)))
+                Ok(JsonStr(Str::copy_from_str(v)))
             }
 
             fn visit_string<E>(self, v: String) -> Result<Self::Value, E>
             where
                 E: DeError,
             {
-                // i have checked, the bytes_utils impl of From<String> basically does <Bytes as From<Vec<u8>>>
                 Ok(JsonStr(Str::from(v)))
             }
         }

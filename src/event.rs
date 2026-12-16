@@ -399,8 +399,7 @@ mod tests {
         }
     }
 
-    // `bytes_utils::Str` serializes as a string but asks for a byte buffer when deserializing, which formats that
-    // strictly separate the two (like CBOR) refuse. These tests cover `DeserStr`, which asks for a string instead
+    // there was an out of date comment here I can't be bothered to resolve so feel free to check the diff if you ever care
     mod cbor_strings {
 
         use super::*;

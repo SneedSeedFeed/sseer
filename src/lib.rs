@@ -10,7 +10,7 @@
 //! - [`JsonStream`][json_stream::JsonStream] (requires `json` feature) - a stream adapter
 //!   that deserialises each event's `data` field into a typed value via [`serde_json`].
 //! - [`Utf8Stream`][utf8_stream::Utf8Stream] - validates and converts a raw byte stream into
-//!   a stream of UTF-8 [`Str`][bytes_utils::Str]s, buffering incomplete multi-byte sequences across
+//!   a stream of UTF-8 [`Str`][str::Str]s, buffering incomplete multi-byte sequences across
 //!   chunks.
 //! - Low-level parsing via [`parser::parse_line`] and [`parser::parse_line_from_buffer`] for
 //!   custom integrations.
@@ -93,7 +93,7 @@
 //!
 //! | Feature | Default | Description | no std? |
 //! | --- | --- | --- | --- |
-//! | `serde` | off | Derives [`Serialize`][::serde::Serialize] and [`Deserialize`][::serde::Deserialize] on [`Event`][event::Event] and enables [`serde`] support in [`bytes-utils`][bytes_utils]. | false |
+//! | `serde` | off | Derives [`Serialize`][::serde::Serialize] and [`Deserialize`][::serde::Deserialize] on [`Event`][event::Event] and enables [`serde`] support for [`Str`][str::Str]. | false |
 //! | `std` | off | Enables standard library support in core dependencies (`bytes`, `memchr`, `futures-core`, etc.). Notably enables runtime SIMD for memchr. Turned on automatically by `reqwest` and `json`. | false |
 //! | `reqwest` | off | Provides [`EventSource`] for HTTP-based SSE with automatic reconnection and configurable retry policies. | false |
 //! | `json` | off | Provides [`JsonStream`][json_stream::JsonStream] for deserialising event data into typed values via [`serde_json`] and lets you choose between the default errors or [`serde_path_to_error`] for richer errors. | false |
