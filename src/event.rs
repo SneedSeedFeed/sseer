@@ -19,15 +19,13 @@ impl serde_core::Serialize for Event {
     where
         S: serde_core::Serializer,
     {
-        use serde_core::ser::SerializeMap;
+        use serde_core::ser::SerializeStruct;
 
-        let mut map = serializer.serialize_map(Some(if self.retry.is_some() { 4 } else { 3 }))?;
-        map.serialize_entry("event", &self.event)?;
-        map.serialize_entry("data", &self.data)?;
-        map.serialize_entry("id", &self.id)?;
-        if let Some(retry) = &self.retry {
-            map.serialize_entry("retry", retry)?
-        }
+        let mut map = serializer.serialize_struct("Event", 4)?;
+        map.serialize_field("event", &self.event)?;
+        map.serialize_field("data", &self.data)?;
+        map.serialize_field("id", &self.id)?;
+        map.serialize_field("retry", &self.retry)?;
         map.end()
     }
 }
@@ -43,9 +41,34 @@ impl<'de> serde_core::Deserialize<'de> for Event {
             type Value = Event;
 
             fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-                formatter.write_str(
-                    "a map containing the keys: `event`, `data`, `id` and optionally `retry`",
-                )
+                formatter.write_str("struct \"Event\"")
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde_core::de::SeqAccess<'de>,
+            {
+                struct Exp;
+                impl serde_core::de::Expected for Exp {
+                    fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                        formatter.write_str("sequence of at least length 3")
+                    }
+                }
+
+                let ev = Event {
+                    event: seq.next_element()?.ok_or_else(|| {
+                        <A::Error as serde_core::de::Error>::invalid_length(0, &Exp)
+                    })?,
+                    data: seq.next_element()?.ok_or_else(|| {
+                        <A::Error as serde_core::de::Error>::invalid_length(1, &Exp)
+                    })?,
+                    id: seq.next_element()?.ok_or_else(|| {
+                        <A::Error as serde_core::de::Error>::invalid_length(2, &Exp)
+                    })?,
+                    retry: seq.next_element::<Option<Duration>>()?.flatten(),
+                };
+
+                Ok(ev)
             }
 
             fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
@@ -53,18 +76,164 @@ impl<'de> serde_core::Deserialize<'de> for Event {
                 A: serde_core::de::MapAccess<'de>,
             {
                 use serde_core::de::Error;
+
+                enum Field {
+                    Event,
+                    Data,
+                    Id,
+                    Retry,
+                    Ignored,
+                }
+
+                macro_rules! visit_num {
+                    ($num:ident) => {
+                        Ok(match $num {
+                            0 => Field::Event,
+                            1 => Field::Data,
+                            2 => Field::Id,
+                            3 => Field::Retry,
+                            _ => Field::Ignored,
+                        })
+                    };
+                }
+                impl<'de> serde_core::Deserialize<'de> for Field {
+                    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+                    where
+                        D: serde_core::Deserializer<'de>,
+                    {
+                        struct Vis;
+                        impl<'de> serde_core::de::Visitor<'de> for Vis {
+                            type Value = Field;
+
+                            fn expecting(
+                                &self,
+                                formatter: &mut std::fmt::Formatter,
+                            ) -> std::fmt::Result {
+                                formatter.write_str("an identifier")
+                            }
+
+                            fn visit_u8<E>(self, v: u8) -> Result<Self::Value, E>
+                            where
+                                E: Error,
+                            {
+                                visit_num!(v)
+                            }
+
+                            fn visit_u16<E>(self, v: u16) -> Result<Self::Value, E>
+                            where
+                                E: Error,
+                            {
+                                visit_num!(v)
+                            }
+
+                            fn visit_u32<E>(self, v: u32) -> Result<Self::Value, E>
+                            where
+                                E: Error,
+                            {
+                                visit_num!(v)
+                            }
+
+                            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E>
+                            where
+                                E: Error,
+                            {
+                                visit_num!(v)
+                            }
+
+                            fn visit_u128<E>(self, v: u128) -> Result<Self::Value, E>
+                            where
+                                E: Error,
+                            {
+                                visit_num!(v)
+                            }
+
+                            fn visit_i8<E>(self, v: i8) -> Result<Self::Value, E>
+                            where
+                                E: Error,
+                            {
+                                visit_num!(v)
+                            }
+
+                            fn visit_i16<E>(self, v: i16) -> Result<Self::Value, E>
+                            where
+                                E: Error,
+                            {
+                                visit_num!(v)
+                            }
+
+                            fn visit_i32<E>(self, v: i32) -> Result<Self::Value, E>
+                            where
+                                E: Error,
+                            {
+                                visit_num!(v)
+                            }
+
+                            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E>
+                            where
+                                E: Error,
+                            {
+                                visit_num!(v)
+                            }
+
+                            fn visit_i128<E>(self, v: i128) -> Result<Self::Value, E>
+                            where
+                                E: Error,
+                            {
+                                visit_num!(v)
+                            }
+
+                            fn visit_str<E: Error>(self, v: &str) -> Result<Field, E> {
+                                self.visit_bytes(v.as_bytes())
+                            }
+
+                            fn visit_bytes<E: Error>(self, v: &[u8]) -> Result<Field, E> {
+                                Ok(match v {
+                                    b"event" => Field::Event,
+                                    b"data" => Field::Data,
+                                    b"id" => Field::Id,
+                                    b"retry" => Field::Retry,
+                                    _ => Field::Ignored,
+                                })
+                            }
+                        }
+                        deserializer.deserialize_identifier(Vis)
+                    }
+                }
+
                 let mut event: Option<Str> = None;
                 let mut data: Option<Str> = None;
                 let mut id: Option<Str> = None;
-                let mut retry: Option<Duration> = None;
+                let mut retry: Option<Option<Duration>> = None;
 
-                while let Some(key) = map.next_key::<&str>()? {
+                while let Some(key) = map.next_key::<Field>()? {
                     match key {
-                        "event" => event = Some(map.next_value()?),
-                        "data" => data = Some(map.next_value()?),
-                        "id" => id = Some(map.next_value()?),
-                        "retry" => retry = Some(map.next_value()?),
-                        _ => {
+                        Field::Event => {
+                            if event.is_some() {
+                                return Err(A::Error::duplicate_field("event"));
+                            }
+                            event = Some(map.next_value()?)
+                        }
+
+                        Field::Data => {
+                            if data.is_some() {
+                                return Err(A::Error::duplicate_field("data"));
+                            }
+                            data = Some(map.next_value()?)
+                        }
+                        Field::Id => {
+                            if id.is_some() {
+                                return Err(A::Error::duplicate_field("id"));
+                            }
+
+                            id = Some(map.next_value()?)
+                        }
+                        Field::Retry => {
+                            if retry.is_some() {
+                                return Err(A::Error::duplicate_field("retry"));
+                            }
+                            retry = Some(map.next_value()?)
+                        }
+                        Field::Ignored => {
                             map.next_value::<serde_core::de::IgnoredAny>()?;
                         }
                     }
@@ -74,11 +243,12 @@ impl<'de> serde_core::Deserialize<'de> for Event {
                     event: event.ok_or_else(|| A::Error::missing_field("event"))?,
                     data: data.ok_or_else(|| A::Error::missing_field("data"))?,
                     id: id.ok_or_else(|| A::Error::missing_field("id"))?,
-                    retry,
+                    retry: retry.flatten(),
                 })
             }
         }
-        deserializer.deserialize_map(Vis)
+
+        deserializer.deserialize_struct("Event", &["event", "data", "id", "retry"], Vis)
     }
 }
 
