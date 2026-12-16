@@ -278,3 +278,124 @@ impl EventMut {
         }
     }
 }
+
+#[cfg(test)]
+#[cfg(feature = "serde")]
+mod tests {
+    use super::*;
+
+    fn events() -> Vec<Event> {
+        let event = |data: &str, retry| Event {
+            event: Str::from("message"),
+            data: Str::from(data),
+            id: Str::from("1"),
+            retry,
+        };
+
+        vec![
+            event("hello", None),
+            event("hello", Some(Duration::new(3, 4))),
+            event("", None),
+            event("quotes \" newlines \n and ünïcödé 🦀", None),
+            // ciborium reads through a 4096 byte scratch buffer, so make sure we can go past it
+            event(&"é".repeat(5000), None),
+        ]
+    }
+
+    #[track_caller]
+    fn assert_round_trips<E, E2>(
+        serialize: impl Fn(&Event) -> Result<Vec<u8>, E>,
+        deserialize: impl Fn(&[u8]) -> Result<Event, E2>,
+    ) where
+        E: core::fmt::Debug,
+        E2: core::fmt::Debug,
+    {
+        for event in events() {
+            let bytes = serialize(&event).unwrap();
+            assert_eq!(deserialize(&bytes).unwrap(), event);
+        }
+    }
+
+    #[test]
+    fn round_trip_json() {
+        assert_round_trips(serde_json::to_vec, |b| serde_json::from_slice(b));
+    }
+
+    #[test]
+    fn round_trip_json_reader() {
+        assert_round_trips(serde_json::to_vec, |b| serde_json::from_reader(b));
+    }
+
+    #[test]
+    fn round_trip_json_value() {
+        for event in events() {
+            let value = serde_json::to_value(&event).unwrap();
+            assert_eq!(serde_json::from_value::<Event>(value).unwrap(), event);
+        }
+    }
+
+    #[test]
+    fn round_trip_cbor() {
+        assert_round_trips(
+            |event| {
+                let mut buf = Vec::new();
+                ciborium::into_writer(event, &mut buf).map(|()| buf)
+            },
+            |b| ciborium::from_reader(b),
+        );
+    }
+
+    #[test]
+    fn round_trip_postcard() {
+        assert_round_trips(postcard::to_allocvec, |b| postcard::from_bytes(b));
+    }
+
+    // structs as arrays
+    #[test]
+    fn round_trip_messagepack_compact() {
+        assert_round_trips(rmp_serde::to_vec, |b| rmp_serde::from_slice(b));
+    }
+
+    // structs as maps
+    #[test]
+    fn round_trip_messagepack_named() {
+        assert_round_trips(rmp_serde::to_vec_named, |b| rmp_serde::from_slice(b));
+    }
+
+    #[test]
+    fn json_accepted_shapes() {
+        let expected = Event {
+            event: Str::from("e"),
+            data: Str::from("d"),
+            id: Str::from("i"),
+            retry: None,
+        };
+
+        for json in [
+            r#"{"event":"e","data":"d","id":"i"}"#,
+            r#"{"event":"e","data":"d","id":"i","retry":null}"#,
+            r#"{"id":"i","unknown":{"a":[1]},"data":"d","event":"e"}"#,
+            r#"{"event":"e","data":"d","id":"i","escaped\tunknown":1}"#,
+            r#"["e","d","i",null]"#,
+            r#"["e","d","i"]"#,
+        ] {
+            assert_eq!(
+                serde_json::from_str::<Event>(json).unwrap(),
+                expected,
+                "{json}"
+            );
+        }
+    }
+
+    #[test]
+    fn json_rejected_shapes() {
+        for json in [
+            r#"{"data":"d","id":"i"}"#,
+            r#"{"event":"e","data":"d","data":"d","id":"i"}"#,
+            r#"["e","d"]"#,
+            "5",
+        ] {
+            assert!(serde_json::from_str::<Event>(json).is_err(), "{json}");
+        }
+    }
+}
