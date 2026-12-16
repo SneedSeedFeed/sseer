@@ -115,9 +115,6 @@ pub mod retry;
 pub mod str;
 pub mod utf8_stream;
 
-#[cfg(feature = "serde")]
-pub(crate) mod serde;
-
 #[cfg(feature = "json")]
 pub mod json_stream;
 // if the reqwest feature is enabled, this is what someone wants

@@ -3,9 +3,11 @@
 use core::str::Utf8Error;
 
 use bytes::{Buf, Bytes, BytesMut};
-use bytes_utils::Str;
 
-use crate::constants::{CR, LF};
+use crate::{
+    constants::{CR, LF},
+    str::Str,
+};
 
 /// A full line from an SSE stream
 #[derive(Debug, Clone, Copy)]
@@ -52,7 +54,7 @@ pub enum ValidatedEventLine {
 
 fn validate_bytes(val: Bytes) -> Result<Str, Utf8Error> {
     match str::from_utf8(val.as_ref()) {
-        Ok(_) => Ok(unsafe { Str::from_inner_unchecked(val) }),
+        Ok(_) => Ok(unsafe { Str::from_utf8_unchecked(val) }),
         Err(e) => Err(e),
     }
 }

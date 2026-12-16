@@ -1,6 +1,6 @@
 //! common constants that get used around the crate a fair bit
 
-use bytes_utils::Str;
+use crate::str::Str;
 
 /// Newline byte
 pub(crate) const LF: u8 = b'\n';

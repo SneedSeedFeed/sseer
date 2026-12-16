@@ -67,20 +67,6 @@ name = "bytes"
 version = "1.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
-dependencies = [
- "serde",
-]
-
-[[package]]
-name = "bytes-utils"
-version = "0.1.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7dafe3a8757b027e2be6e4e5601ed563c55989fcf1546e933c66c8eb3a058d35"
-dependencies = [
- "bytes",
- "either",
- "serde",
-]
 
 [[package]]
 name = "cast"
@@ -1046,7 +1032,6 @@ name = "sseer"
 version = "0.3.1"
 dependencies = [
  "bytes",
- "bytes-utils",
  "ciborium",
  "criterion",
  "eventsource-stream",

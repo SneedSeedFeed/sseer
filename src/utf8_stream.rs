@@ -1,5 +1,4 @@
 use bytes::BytesMut;
-use bytes_utils::Str;
 
 use core::pin::Pin;
 use core::task::ready;
@@ -7,7 +6,7 @@ use futures_core::stream::Stream;
 use futures_core::task::{Context, Poll};
 use pin_project_lite::pin_project;
 
-pub use crate::errors::Utf8StreamError;
+pub use crate::{errors::Utf8StreamError, str::Str};
 
 pin_project! {
     pub struct Utf8Stream<S> {
@@ -57,15 +56,14 @@ where
                 match str::from_utf8(buffer) {
                     Ok(_) => {
                         // Safety: we just checked the buffer is valid utf8
-                        let byte_str =
-                            unsafe { Str::from_inner_unchecked(buffer.split().freeze()) };
+                        let byte_str = unsafe { Str::from_utf8_unchecked(buffer.split().freeze()) };
                         Poll::Ready(Some(Ok(byte_str)))
                     }
                     Err(e) => {
                         let valid_to = e.valid_up_to();
                         let valid_utf8 = buffer.split_to(valid_to).freeze();
                         // safety: we just split off the valid section of utf8
-                        let byte_str = unsafe { Str::from_inner_unchecked(valid_utf8) };
+                        let byte_str = unsafe { Str::from_utf8_unchecked(valid_utf8) };
                         Poll::Ready(Some(Ok(byte_str)))
                     }
                 }
@@ -82,7 +80,7 @@ where
                     match str::from_utf8(&buffer) {
                         Ok(_) => {
                             // Safety: we just checked the buffer is valid utf8
-                            let byte_str = unsafe { Str::from_inner_unchecked(buffer) };
+                            let byte_str = unsafe { Str::from_utf8_unchecked(buffer) };
                             Poll::Ready(Some(Ok(byte_str)))
                         }
                         Err(e) => Poll::Ready(Some(Err(Utf8StreamError::Utf8Error(e)))),

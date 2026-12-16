@@ -1,6 +1,6 @@
-use crate::event::Event;
+use crate::{event::Event, str::Str};
+
 use bytes::Bytes;
-use bytes_utils::Str;
 use core::{
     cell::Cell,
     error::Error,
@@ -213,7 +213,7 @@ fn with_backing<T>(b: &Str, f: impl FnOnce() -> T) -> T {
 fn copy_str(s: &str) -> Str {
     let bytes = Bytes::copy_from_slice(s.as_bytes());
     // SAFETY: bytes is guaranteed to be utf-8 because it just came from an &str which was also utf-8
-    unsafe { Str::from_inner_unchecked(bytes) }
+    unsafe { Str::from_utf8_unchecked(bytes) }
 }
 
 impl<'de> Deserialize<'de> for JsonStr {

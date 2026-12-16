@@ -8,9 +8,9 @@ use crate::{
         FieldName, RawEventLineOwned, ValidatedEventLine, parse_line_from_buffer,
         parse_line_from_bytes,
     },
+    str::{Str, StrMut},
 };
 use bytes::{Buf, BufMut, Bytes, BytesMut};
-use bytes_utils::{Str, StrMut};
 use core::{
     pin::Pin,
     task::{Context, Poll, ready},
@@ -58,7 +58,7 @@ impl EventBuilderDataBuffer {
                 buf.extend_from_slice(str.as_bytes());
 
                 // Safety: We pushed two valid utf8 Str and a newline, all valid utf8
-                let buf = unsafe { StrMut::from_inner_unchecked(buf) };
+                let buf = unsafe { StrMut::from_utf8_unchecked(buf) };
                 *self = EventBuilderDataBuffer::Mutable(buf)
             }
             EventBuilderDataBuffer::Mutable(mutable_buf) => {

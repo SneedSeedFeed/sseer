@@ -2,7 +2,7 @@
 
 use core::time::Duration;
 
-use bytes_utils::{Str, StrMut};
+use crate::str::{Str, StrMut};
 
 /// Event with immutable fields
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -48,8 +48,6 @@ impl<'de> serde_core::Deserialize<'de> for Event {
             where
                 A: serde_core::de::SeqAccess<'de>,
             {
-                use crate::serde::DeserStr;
-
                 struct Exp;
                 impl serde_core::de::Expected for Exp {
                     fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -58,24 +56,15 @@ impl<'de> serde_core::Deserialize<'de> for Event {
                 }
 
                 let ev = Event {
-                    event: seq
-                        .next_element::<DeserStr>()?
-                        .map(DeserStr::into_str)
-                        .ok_or_else(|| {
-                            <A::Error as serde_core::de::Error>::invalid_length(0, &Exp)
-                        })?,
-                    data: seq
-                        .next_element::<DeserStr>()?
-                        .map(DeserStr::into_str)
-                        .ok_or_else(|| {
-                            <A::Error as serde_core::de::Error>::invalid_length(1, &Exp)
-                        })?,
-                    id: seq
-                        .next_element::<DeserStr>()?
-                        .map(DeserStr::into_str)
-                        .ok_or_else(|| {
-                            <A::Error as serde_core::de::Error>::invalid_length(2, &Exp)
-                        })?,
+                    event: seq.next_element()?.ok_or_else(|| {
+                        <A::Error as serde_core::de::Error>::invalid_length(0, &Exp)
+                    })?,
+                    data: seq.next_element()?.ok_or_else(|| {
+                        <A::Error as serde_core::de::Error>::invalid_length(1, &Exp)
+                    })?,
+                    id: seq.next_element()?.ok_or_else(|| {
+                        <A::Error as serde_core::de::Error>::invalid_length(2, &Exp)
+                    })?,
                     retry: seq.next_element::<Option<Duration>>()?.flatten(),
                 };
 
@@ -86,7 +75,6 @@ impl<'de> serde_core::Deserialize<'de> for Event {
             where
                 A: serde_core::de::MapAccess<'de>,
             {
-                use crate::serde::DeserStr;
                 use serde_core::de::Error;
 
                 enum Field {
@@ -223,21 +211,21 @@ impl<'de> serde_core::Deserialize<'de> for Event {
                             if event.is_some() {
                                 return Err(A::Error::duplicate_field("event"));
                             }
-                            event = Some(map.next_value::<DeserStr>().map(DeserStr::into_str)?)
+                            event = Some(map.next_value()?)
                         }
 
                         Field::Data => {
                             if data.is_some() {
                                 return Err(A::Error::duplicate_field("data"));
                             }
-                            data = Some(map.next_value::<DeserStr>().map(DeserStr::into_str)?)
+                            data = Some(map.next_value()?)
                         }
                         Field::Id => {
                             if id.is_some() {
                                 return Err(A::Error::duplicate_field("id"));
                             }
 
-                            id = Some(map.next_value::<DeserStr>().map(DeserStr::into_str)?)
+                            id = Some(map.next_value()?)
                         }
                         Field::Retry => {
                             if retry.is_some() {
@@ -299,7 +287,7 @@ mod tests {
     fn events() -> Vec<Event> {
         let event = |data: &str, retry| Event {
             event: Str::from("message"),
-            data: Str::from(data),
+            data: Str::copy_from_str(data),
             id: Str::from("1"),
             retry,
         };
@@ -414,7 +402,6 @@ mod tests {
     // `bytes_utils::Str` serializes as a string but asks for a byte buffer when deserializing, which formats that
     // strictly separate the two (like CBOR) refuse. These tests cover `DeserStr`, which asks for a string instead
     mod cbor_strings {
-        use crate::serde::DeserStr;
 
         use super::*;
         use serde::{Deserialize, Deserializer, Serialize, de::Visitor};
@@ -470,7 +457,7 @@ mod tests {
             for len in LENGTHS {
                 let string = "a".repeat(len);
                 let bytes = to_cbor(&string);
-                let DeserStr(out) = ciborium::from_reader(&bytes[..])
+                let out = ciborium::from_reader::<Str, _>(&bytes[..])
                     .unwrap_or_else(|e| panic!("length {len}: {e}"));
                 assert_eq!(out, string);
             }
