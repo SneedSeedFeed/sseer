@@ -32,6 +32,7 @@ impl Str {
     }
 
     /// Wraps `bytes` without copying if they are valid UTF-8.
+    #[inline]
     pub fn from_utf8(bytes: Bytes) -> Result<Str, Utf8Error> {
         match str::from_utf8(&bytes) {
             // SAFETY: We just checked the bytes are valid UTF-8

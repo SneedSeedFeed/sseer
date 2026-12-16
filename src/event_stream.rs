@@ -38,6 +38,7 @@ enum EventBuilderDataBuffer {
 }
 
 impl EventBuilderDataBuffer {
+    #[inline]
     fn freeze(self) -> Str {
         match self {
             EventBuilderDataBuffer::Uninit => EMPTY_STR,
@@ -46,6 +47,7 @@ impl EventBuilderDataBuffer {
         }
     }
 
+    #[inline]
     fn push_str(&mut self, str: Str) {
         match self {
             EventBuilderDataBuffer::Uninit => *self = EventBuilderDataBuffer::Immutable(str),
@@ -84,6 +86,7 @@ impl Default for EventBuilder {
 }
 
 impl EventBuilder {
+    #[inline]
     pub(crate) fn add(&mut self, line: ValidatedEventLine) {
         match line {
             ValidatedEventLine::Empty => self.is_complete = true,
@@ -146,6 +149,7 @@ impl EventBuilder {
     /// 7. Set the data buffer and the event type buffer to the empty string.
     /// 8. Queue a task which, if the readyState attribute is set to a value other than CLOSED, dispatches the newly created event at the EventSource object.
     #[must_use]
+    #[inline]
     pub(crate) fn dispatch(&mut self) -> Option<Event> {
         if self.data_buffer.is_empty() {
             self.event = EMPTY_STR;
