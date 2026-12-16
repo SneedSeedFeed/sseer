@@ -1,7 +1,13 @@
 extern crate alloc;
 
-use alloc::{boxed::Box, rc::Rc, string::String, sync::Arc, vec::Vec};
-use core::{borrow::Borrow, hash::Hash, ops::Deref, str::Utf8Error};
+use alloc::{borrow::Cow, boxed::Box, rc::Rc, string::String, sync::Arc, vec::Vec};
+use core::{
+    borrow::Borrow,
+    convert::Infallible,
+    hash::Hash,
+    ops::{Deref, Index},
+    str::{FromStr, Utf8Error},
+};
 
 use bytes::{Bytes, BytesMut};
 
@@ -71,7 +77,7 @@ impl core::fmt::Debug for Str {
 
 impl core::fmt::Display for Str {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(self)
+        self.deref().fmt(f)
     }
 }
 
@@ -111,6 +117,20 @@ impl AsRef<[u8]> for Str {
 impl AsRef<Bytes> for Str {
     fn as_ref(&self) -> &Bytes {
         &self.0
+    }
+}
+
+#[cfg(feature = "std")]
+impl AsRef<std::path::Path> for Str {
+    fn as_ref(&self) -> &std::path::Path {
+        self.deref().as_ref()
+    }
+}
+
+#[cfg(feature = "std")]
+impl AsRef<std::ffi::OsStr> for Str {
+    fn as_ref(&self) -> &std::ffi::OsStr {
+        self.deref().as_ref()
     }
 }
 
@@ -160,6 +180,55 @@ impl From<String> for Str {
     }
 }
 
+impl From<Str> for Bytes {
+    fn from(value: Str) -> Self {
+        value.into_inner()
+    }
+}
+
+impl From<Str> for Box<str> {
+    fn from(value: Str) -> Self {
+        String::from(value).into_boxed_str()
+    }
+}
+
+impl From<Str> for Vec<u8> {
+    fn from(value: Str) -> Self {
+        String::from(value).into_bytes()
+    }
+}
+
+impl From<Str> for Box<[u8]> {
+    fn from(value: Str) -> Self {
+        Box::<str>::from(value).into_boxed_bytes()
+    }
+}
+
+impl From<Cow<'static, str>> for Str {
+    fn from(value: Cow<'static, str>) -> Self {
+        match value {
+            Cow::Borrowed(s) => Self::copy_from_str(s),
+            Cow::Owned(s) => Self::from(s),
+        }
+    }
+}
+
+impl From<char> for Str {
+    fn from(value: char) -> Self {
+        let mut buf = [0u8; 4];
+        let s = value.encode_utf8(&mut buf);
+        Str::copy_from_str(s)
+    }
+}
+
+impl FromStr for Str {
+    type Err = Infallible;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(Self::copy_from_str(s))
+    }
+}
+
 impl<T> FromIterator<T> for Str
 where
     String: FromIterator<T>,
@@ -179,9 +248,21 @@ macro_rules! impl_generic_as_ref {
                 }
             }
 
+            impl PartialEq<Str> for $ty {
+                fn eq(&self, other: &Str) -> bool {
+                    <Self as AsRef<$target>>::as_ref(self).eq(<Str as AsRef<$target>>::as_ref(other))
+                }
+            }
+
             impl PartialOrd<$ty> for Str {
                 fn partial_cmp(&self, rhs: &$ty) -> Option<core::cmp::Ordering> {
                     <Self as AsRef<$target>>::as_ref(self).partial_cmp(<$ty as AsRef<$target>>::as_ref(rhs))
+                }
+            }
+
+            impl PartialOrd<Str> for $ty {
+                fn partial_cmp(&self, rhs: &Str) -> Option<core::cmp::Ordering> {
+                    <Self as AsRef<$target>>::as_ref(self).partial_cmp(<Str as AsRef<$target>>::as_ref(rhs))
                 }
             }
         )*
@@ -234,4 +315,15 @@ macro_rules! impl_try_from {
     };
 }
 
-impl_try_from!([Vec<u8>, &'static [u8], Box<[u8]>]);
+impl_try_from!([Vec<u8>, &'static [u8], Box<[u8]>, BytesMut]);
+
+impl<I> Index<I> for Str
+where
+    str: Index<I>,
+{
+    type Output = <str as Index<I>>::Output;
+
+    fn index(&self, index: I) -> &Self::Output {
+        self.deref().index(index)
+    }
+}
