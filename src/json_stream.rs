@@ -142,6 +142,13 @@ where
                     with_backing(&o.data, || {
                         serde_path_to_error::deserialize(&mut deserializer)
                     })
+                    .and_then(|value| {
+                        deserializer.end().map_err(|e| {
+                            let root = serde_path_to_error::Track::new().path();
+                            serde_path_to_error::Error::new(root, e)
+                        })?;
+                        Ok(value)
+                    })
                     .map_err(JsonStreamError::Deserialize),
                 ))
             }
