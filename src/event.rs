@@ -48,6 +48,8 @@ impl<'de> serde_core::Deserialize<'de> for Event {
             where
                 A: serde_core::de::SeqAccess<'de>,
             {
+                use crate::serde::DeserStr;
+
                 struct Exp;
                 impl serde_core::de::Expected for Exp {
                     fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -56,15 +58,24 @@ impl<'de> serde_core::Deserialize<'de> for Event {
                 }
 
                 let ev = Event {
-                    event: seq.next_element()?.ok_or_else(|| {
-                        <A::Error as serde_core::de::Error>::invalid_length(0, &Exp)
-                    })?,
-                    data: seq.next_element()?.ok_or_else(|| {
-                        <A::Error as serde_core::de::Error>::invalid_length(1, &Exp)
-                    })?,
-                    id: seq.next_element()?.ok_or_else(|| {
-                        <A::Error as serde_core::de::Error>::invalid_length(2, &Exp)
-                    })?,
+                    event: seq
+                        .next_element::<DeserStr>()?
+                        .map(DeserStr::into_str)
+                        .ok_or_else(|| {
+                            <A::Error as serde_core::de::Error>::invalid_length(0, &Exp)
+                        })?,
+                    data: seq
+                        .next_element::<DeserStr>()?
+                        .map(DeserStr::into_str)
+                        .ok_or_else(|| {
+                            <A::Error as serde_core::de::Error>::invalid_length(1, &Exp)
+                        })?,
+                    id: seq
+                        .next_element::<DeserStr>()?
+                        .map(DeserStr::into_str)
+                        .ok_or_else(|| {
+                            <A::Error as serde_core::de::Error>::invalid_length(2, &Exp)
+                        })?,
                     retry: seq.next_element::<Option<Duration>>()?.flatten(),
                 };
 
@@ -75,6 +86,7 @@ impl<'de> serde_core::Deserialize<'de> for Event {
             where
                 A: serde_core::de::MapAccess<'de>,
             {
+                use crate::serde::DeserStr;
                 use serde_core::de::Error;
 
                 enum Field {
@@ -211,21 +223,21 @@ impl<'de> serde_core::Deserialize<'de> for Event {
                             if event.is_some() {
                                 return Err(A::Error::duplicate_field("event"));
                             }
-                            event = Some(map.next_value()?)
+                            event = Some(map.next_value::<DeserStr>().map(DeserStr::into_str)?)
                         }
 
                         Field::Data => {
                             if data.is_some() {
                                 return Err(A::Error::duplicate_field("data"));
                             }
-                            data = Some(map.next_value()?)
+                            data = Some(map.next_value::<DeserStr>().map(DeserStr::into_str)?)
                         }
                         Field::Id => {
                             if id.is_some() {
                                 return Err(A::Error::duplicate_field("id"));
                             }
 
-                            id = Some(map.next_value()?)
+                            id = Some(map.next_value::<DeserStr>().map(DeserStr::into_str)?)
                         }
                         Field::Retry => {
                             if retry.is_some() {
@@ -402,8 +414,9 @@ mod tests {
     // `bytes_utils::Str` serializes as a string but asks for a byte buffer when deserializing, which formats that
     // strictly separate the two (like CBOR) refuse. These tests cover `DeserStr`, which asks for a string instead
     mod cbor_strings {
+        use crate::serde::DeserStr;
+
         use super::*;
-        use crate::event::str_vis::DeserStr;
         use serde::{Deserialize, Deserializer, Serialize, de::Visitor};
 
         // either side of ciborium's 4096 byte scratch buffer, which its `deserialize_str` can't read past
