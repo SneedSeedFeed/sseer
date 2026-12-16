@@ -1,6 +1,10 @@
-use crate::{event::Event, str::Str};
+use crate::{
+    event::Event,
+    str::{Str, shared::impl_generic_as_ref},
+};
 
 use core::{
+    borrow::Borrow,
     cell::Cell,
     error::Error,
     fmt::Display,
@@ -110,8 +114,7 @@ where
             return Poll::Ready(None);
         };
         Poll::Ready(Some(next.map_err(JsonStreamError::Stream).and_then(|o| {
-            with_backing(&o.data, || serde_json::from_str(&o.data))
-                .map_err(JsonStreamError::Deserialize)
+            from_str(&o.data).map_err(JsonStreamError::Deserialize)
         })))
     }
 }
@@ -156,9 +159,45 @@ where
     }
 }
 
-thread_local! { static CURRENT_BACKING: Cell<*const Str> = const { Cell::new(core::ptr::null()) } }
+thread_local! {
+    /// The [`Str`] being deserialized on this thread, null if there isn't one. Only set by [`with_backing`]
+    static CURRENT_BACKING: Cell<*const Str> = const { Cell::new(core::ptr::null()) }
+}
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Default)]
+/// A [`Str`] that deserializes without copying when read through a [`JsonStream`] or [`from_str`], by sharing the
+/// allocation of the event it came from.
+///
+/// This is opt-in because **a `JsonStr` keeps the whole chunk its event arrived in alive**, however short the string is.
+/// It's a good fit for values you use and drop. For values you hold on to you may wish to
+/// use [`String`], [`Str`], or call [`Str::detach`] on the inner value.
+///
+/// It swaps an allocation for a reference count, so whether it's faster depends on your allocator. With a slow one (such
+/// as the Windows default) it usually is, with a fast one (such as mimalloc) only strings of several KiB benefit and
+/// short ones are slightly slower than [`String`].
+///
+/// Strings containing escapes (such as `\n` or `\"`) have to be unescaped so are always copied, as is everything
+/// deserialized by other means, including [`serde_json::from_str`].
+///
+/// ```
+/// # use futures::{StreamExt, executor::block_on, stream};
+/// # use sseer::{EventStream, json_stream::{JsonStr, JsonStream}, str::Str};
+/// #[derive(serde::Deserialize)]
+/// struct Delta {
+///     text: JsonStr,
+/// }
+///
+/// # block_on(async {
+/// let chunks = stream::iter([Ok::<_, ()>("data: {\"text\":\"hello\"}\n\n")]);
+/// let mut stream = JsonStream::<Delta, _>::new_default(EventStream::new(chunks));
+///
+/// let delta = stream.next().await.unwrap().unwrap();
+/// assert_eq!(delta.text, "hello");
+///
+/// // copied into its own allocation, so safe to keep around
+/// let keep: Str = delta.text.0.detach();
+/// # });
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct JsonStr(pub Str);
 
 impl core::fmt::Display for JsonStr {
@@ -187,15 +226,64 @@ impl AsRef<Str> for JsonStr {
     }
 }
 
+impl Borrow<str> for JsonStr {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<Str> for JsonStr {
+    fn from(value: Str) -> Self {
+        JsonStr(value)
+    }
+}
+
+impl From<JsonStr> for Str {
+    fn from(value: JsonStr) -> Self {
+        value.0
+    }
+}
+
+impl From<JsonStr> for String {
+    fn from(value: JsonStr) -> Self {
+        value.0.into()
+    }
+}
+
+impl_generic_as_ref!(JsonStr, str => [&str, str, String, Str]);
+
 impl Serialize for JsonStr {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde_core::Serializer,
     {
-        self.0.serialize(serializer)
+        serializer.serialize_str(self)
     }
 }
 
+/// [`serde_json::from_str`] but any [`JsonStr`] in `T` shares the allocation of `json` rather than copying.
+/// Use this to deserialize the data of an [`Event`] without going through a [`JsonStream`].
+///
+/// ```
+/// # use sseer::{json_stream::{self, JsonStr}, str::Str};
+/// #[derive(serde::Deserialize)]
+/// struct Delta {
+///     text: JsonStr,
+/// }
+///
+/// let data = Str::from_static(r#"{"text":"hello"}"#);
+/// let delta: Delta = json_stream::from_str(&data)?;
+/// assert_eq!(delta.text, "hello");
+/// # Ok::<_, serde_json::Error>(())
+/// ```
+pub fn from_str<'a, T>(json: &'a Str) -> Result<T, serde_json::Error>
+where
+    T: Deserialize<'a>,
+{
+    with_backing(json, || serde_json::from_str(json))
+}
+
+/// Runs `f` with `b` as the [`Str`] that any [`JsonStr`] may slice from, restoring the previous one afterwards
 fn with_backing<T>(b: &Str, f: impl FnOnce() -> T) -> T {
     struct Guard(*const Str);
     impl Drop for Guard {
@@ -225,25 +313,11 @@ impl<'de> Deserialize<'de> for JsonStr {
             where
                 E: DeError,
             {
-                let ptr = CURRENT_BACKING.get();
-                if !ptr.is_null() {
-                    // SAFETY: ptr is not null, and we guarantee that said ptr is aimed at a valid `Str` still on this thread's stack
-                    let backing = unsafe { &*ptr };
-
-                    let in_range = {
-                        let backing_range = backing.as_bytes().as_ptr_range();
-                        let val_range = v.as_bytes().as_ptr_range();
-                        val_range.start >= backing_range.start && val_range.end <= backing_range.end
-                    };
-
-                    if in_range {
-                        Ok(JsonStr(backing.slice_ref(v)))
-                    } else {
-                        Ok(JsonStr(Str::copy_from_str(v)))
-                    }
-                } else {
-                    Ok(JsonStr(Str::copy_from_str(v)))
-                }
+                // SAFETY: the pointer is either null or was set by `with_backing`, which borrows the `Str` for as long as it is set
+                let backing = unsafe { CURRENT_BACKING.get().as_ref() };
+                // `v` can come from elsewhere, e.g. a `Deserialize` impl that itself calls `serde_json::from_str`
+                let shared = backing.and_then(|backing| backing.try_slice_ref(v));
+                Ok(JsonStr(shared.unwrap_or_else(|| Str::copy_from_str(v))))
             }
 
             fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
@@ -261,5 +335,141 @@ impl<'de> Deserialize<'de> for JsonStr {
             }
         }
         deserializer.deserialize_string(Vis)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures::{StreamExt, executor::block_on, stream};
+    use std::{
+        collections::HashMap,
+        hash::{BuildHasher, RandomState},
+        panic::{AssertUnwindSafe, catch_unwind},
+    };
+
+    fn event(data: &Str) -> Event {
+        Event {
+            event: Str::new(),
+            data: data.clone(),
+            id: Str::new(),
+            retry: None,
+        }
+    }
+
+    /// Deserializes `json` via both kinds of [`JsonStream`], checking they agree
+    fn deserialize<T: DeserializeOwned + PartialEq + core::fmt::Debug>(json: &Str) -> T {
+        let events = || stream::iter([Ok::<_, ()>(event(json))]);
+        let default = block_on(JsonStream::<T, _>::new_default(events()).next());
+        let path = block_on(JsonStream::<T, _>::new_path(events()).next());
+        let value = default.unwrap().unwrap();
+        assert_eq!(value, path.unwrap().unwrap());
+        value
+    }
+
+    fn is_shared(backing: &Str, s: &str) -> bool {
+        backing.as_bytes().as_ptr_range().contains(&s.as_ptr())
+    }
+
+    #[test]
+    fn shares_unless_escaped() {
+        let json = Str::from(String::from(r#"["plain 👍","esc\naped",""]"#));
+        let [plain, escaped, empty] = deserialize::<[JsonStr; 3]>(&json);
+        assert!(is_shared(&json, &plain));
+        assert!(!is_shared(&json, &escaped));
+
+        // outlives everything it was sliced from
+        drop(json);
+        assert_eq!(plain, "plain 👍");
+        assert_eq!(escaped, "esc\naped");
+        assert_eq!(empty, "");
+    }
+
+    #[test]
+    fn shares_through_buffering_enums_and_map_keys() {
+        #[derive(Debug, PartialEq, serde::Deserialize)]
+        #[serde(tag = "type")]
+        enum Tagged {
+            A { text: JsonStr },
+        }
+        #[derive(Debug, PartialEq, serde::Deserialize)]
+        #[serde(untagged)]
+        enum Untagged {
+            A { text: JsonStr },
+        }
+
+        let json = Str::from(String::from(r#"{"type":"A","text":"hello"}"#));
+        let Tagged::A { text } = deserialize(&json);
+        assert!(is_shared(&json, &text));
+        let Untagged::A { text } = deserialize(&json);
+        assert!(is_shared(&json, &text));
+
+        let map: HashMap<JsonStr, JsonStr> = deserialize(&json);
+        let (key, value) = map.get_key_value("text").unwrap();
+        assert!(is_shared(&json, key) && is_shared(&json, value));
+    }
+
+    #[test]
+    fn from_str_shares_and_borrows() {
+        let json = Str::from(String::from(r#"["shared","borrowed"]"#));
+        let (shared, borrowed): (JsonStr, &str) = from_str(&json).unwrap();
+        assert_eq!((&*shared, borrowed), ("shared", "borrowed"));
+        assert!(is_shared(&json, &shared) && is_shared(&json, borrowed));
+
+        assert!(from_str::<JsonStr>(&Str::from(r#""trailing" 1"#)).is_err());
+        assert!(CURRENT_BACKING.get().is_null());
+    }
+
+    #[test]
+    fn copies_with_plain_serde_json() {
+        let json = Str::from(String::from(r#""hello""#));
+        let s: JsonStr = serde_json::from_str(&json).unwrap();
+        assert_eq!(s, "hello");
+        assert!(!is_shared(&json, &s));
+    }
+
+    #[test]
+    fn copies_from_nested_documents() {
+        /// JSON inside of a JSON string
+        #[derive(Debug, PartialEq)]
+        struct Nested(JsonStr);
+
+        impl<'de> Deserialize<'de> for Nested {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let inner = <String as Deserialize>::deserialize(deserializer)?;
+                serde_json::from_str(&inner)
+                    .map(Nested)
+                    .map_err(D::Error::custom)
+            }
+        }
+
+        let json = Str::from(String::from(r#"["\"inner\"","outer"]"#));
+        let (Nested(inner), outer) = deserialize::<(Nested, JsonStr)>(&json);
+        assert_eq!(inner, "inner");
+        assert!(!is_shared(&json, &inner));
+        assert!(is_shared(&json, &outer));
+    }
+
+    #[test]
+    fn backing_is_restored() {
+        let (a, b) = (Str::from_static("a"), Str::from_static("b"));
+        with_backing(&a, || {
+            let panicked = catch_unwind(AssertUnwindSafe(|| with_backing(&b, || panic!("oh no"))));
+            assert!(panicked.is_err());
+            assert!(core::ptr::eq(CURRENT_BACKING.get(), &a));
+        });
+        assert!(CURRENT_BACKING.get().is_null());
+    }
+
+    #[test]
+    fn behaves_like_str() {
+        let s = JsonStr::from(Str::from("a\"b"));
+        let state = RandomState::new();
+        assert_eq!(state.hash_one(&s), state.hash_one("a\"b"));
+        assert_eq!(s.to_string(), "a\"b");
+        assert_eq!(serde_json::to_string(&s).unwrap(), r#""a\"b""#);
+        assert_eq!("a\"b", s);
+        assert_eq!(Str::from(s.clone()), s);
+        assert_eq!(String::from(s), "a\"b");
     }
 }
