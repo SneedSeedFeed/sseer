@@ -13,66 +13,80 @@ use bytes::{Bytes, BytesMut};
 
 use crate::str::{mutable::StrMut, shared::impl_generic_as_ref};
 
+/// Cheaply cloneable immutable string, a UTF-8 wrapper around [`Bytes`].
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Str(pub(super) Bytes);
 
 impl Str {
+    /// Creates an empty [`Str`] without allocating.
     pub const fn new() -> Str {
         Str::from_static("")
     }
 
+    /// Wraps `bytes` without checking they are valid UTF-8.
+    ///
     /// # Safety
-    /// Caller must ensure `bytes` contains only valid UTF-8
+    /// `bytes` must be valid UTF-8.
     pub const unsafe fn from_utf8_unchecked(bytes: Bytes) -> Str {
         Str(bytes)
     }
 
+    /// Wraps `bytes` without copying if they are valid UTF-8.
     pub fn from_utf8(bytes: Bytes) -> Result<Str, Utf8Error> {
         str::from_utf8(&bytes)
             .map(drop)
             .map(|_| unsafe { Str::from_utf8_unchecked(bytes) })
     }
 
+    /// Wraps the contents of `owner` without copying if they are valid UTF-8, see [`Bytes::from_owner`].
     pub fn try_from_owner<T: AsRef<[u8]> + Send + 'static>(owner: T) -> Result<Str, Utf8Error> {
         let bytes = Bytes::from_owner(owner);
         Str::from_utf8(bytes)
     }
 
+    /// Wraps a static string without allocating.
     pub const fn from_static(str: &'static str) -> Str {
         unsafe { Str::from_utf8_unchecked(Bytes::from_static(str.as_bytes())) }
     }
 
+    /// Copies `str` into a new allocation.
     pub fn copy_from_str(str: &str) -> Str {
         let bytes = Bytes::copy_from_slice(str.as_bytes());
         unsafe { Str::from_utf8_unchecked(bytes) }
     }
 
+    /// Copies `slice` into a new allocation if it is valid UTF-8.
     pub fn copy_from_slice(slice: &[u8]) -> Result<Str, Utf8Error> {
         str::from_utf8(slice).map(Str::copy_from_str)
     }
 
+    /// Unwraps into the underlying [`Bytes`].
     pub fn into_inner(self) -> Bytes {
         self.0
     }
 
+    /// Borrows the underlying [`Bytes`].
     pub const fn as_inner(&self) -> &Bytes {
         &self.0
     }
 
+    /// Borrows the contents as a `&str`.
     pub fn as_str(&self) -> &str {
         self.deref()
     }
 
+    /// Returns `true` if this is the only handle to the data. Always `false` for static or owner-backed strings, see
+    /// [`Bytes::is_unique`].
     pub fn is_unique(&self) -> bool {
         self.0.is_unique()
     }
 
-    /// Returns the given range of `self` as an owned [`Str`] sharing the same allocation.
+    /// Returns `range` of `self` as a [`Str`] sharing the same allocation.
     ///
-    /// O(1), but keeps the entire allocation alive. See [`Str::detach`] if that's a problem.
+    /// O(1), but keeps the entire allocation alive, see [`Str::detach`].
     ///
     /// # Panics
-    /// If the range is out of bounds or does not lie on char boundaries.
+    /// If `range` is out of bounds or not on char boundaries.
     #[track_caller]
     pub fn slice<R>(&self, range: R) -> Str
     where
@@ -81,10 +95,9 @@ impl Str {
         self.slice_ref(&self[range])
     }
 
-    /// Turns a `&str` borrowed from `self` into an owned [`Str`] sharing the same allocation. Useful for getting a
-    /// [`Str`] out of any method on [`str`] that returns a subslice.
+    /// Turns a `&str` borrowed from `self` into a [`Str`] sharing the same allocation.
     ///
-    /// O(1), but keeps the entire allocation alive. See [`Str::detach`] if that's a problem.
+    /// O(1), but keeps the entire allocation alive, see [`Str::detach`].
     ///
     /// ```
     /// # use sseer::str::Str;
@@ -96,15 +109,15 @@ impl Str {
     /// ```
     ///
     /// # Panics
-    /// If `subset` is not contained within `self`. Empty strings are always accepted.
+    /// If `subset` is non-empty and not contained within `self`.
     #[track_caller]
     pub fn slice_ref(&self, subset: &str) -> Str {
         // SAFETY: the returned bytes are exactly those of `subset`, which is a str
         unsafe { Str::from_utf8_unchecked(self.0.slice_ref(subset.as_bytes())) }
     }
 
-    /// Converts into a [`StrMut`] without copying if `self` is the only handle to its entire underlying buffer,
-    /// otherwise gives `self` back. Use [`StrMut::from`] to fall back to copying.
+    /// Converts into a [`StrMut`] without copying if [unique](Str::is_unique), otherwise gives `self` back. Use
+    /// [`StrMut::from`] to fall back to copying.
     pub fn try_into_mut(self) -> Result<StrMut, Str> {
         match self.0.try_into_mut() {
             // SAFETY: Str is guaranteed to always contain valid UTF-8
@@ -113,12 +126,12 @@ impl Str {
         }
     }
 
-    /// Create a copy of `Self`
+    /// Copies `self` into its own allocation, so it no longer keeps a larger shared one alive.
     pub fn detach(&self) -> Str {
         Str::copy_from_str(self)
     }
 
-    /// Replace self with a detached copy
+    /// Replaces `self` with a [detached](Str::detach) copy.
     pub fn detach_in_place(&mut self) {
         *self = Str::copy_from_str(self)
     }

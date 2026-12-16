@@ -32,12 +32,10 @@ shared_impl! {
         self.as_inner().is_empty()
     }
 
-    /// Splits `self` in two at byte index `at`, returning `[0, at)` and leaving `[at, len)` in `self`.
-    ///
-    /// O(1), both halves share the same allocation.
+    /// Removes and returns `[0, at)`, leaving `[at, len)` in `self`. O(1), both halves share the same allocation.
     ///
     /// # Panics
-    /// If `at` is not on a char boundary or is past the end of the string.
+    /// If `at` is out of bounds or not on a char boundary.
     #[track_caller]
     #[must_use = "this returns the front half, removing it from `self`"]
     pub fn split_to(&mut self, at: usize) -> Self {
@@ -46,12 +44,10 @@ shared_impl! {
         Self(self.0.split_to(at))
     }
 
-    /// Splits `self` in two at byte index `at`, returning `[at, len)` and leaving `[0, at)` in `self`.
-    ///
-    /// O(1), both halves share the same allocation.
+    /// Removes and returns `[at, len)`, leaving `[0, at)` in `self`. O(1), both halves share the same allocation.
     ///
     /// # Panics
-    /// If `at` is not on a char boundary or is past the end of the string.
+    /// If `at` is out of bounds or not on a char boundary.
     #[track_caller]
     #[must_use = "consider `truncate` if you don't need the other half"]
     pub fn split_off(&mut self, at: usize) -> Self {
@@ -60,7 +56,7 @@ shared_impl! {
         Self(self.0.split_off(at))
     }
 
-    /// Shortens the string to `len` bytes, does nothing if `len` is greater than or equal to the current length.
+    /// Shortens the string to `len` bytes, does nothing if it is already that short.
     ///
     /// # Panics
     /// If `len` is within the string but not on a char boundary.

@@ -13,24 +13,30 @@ use bytes::{Bytes, BytesMut};
 
 use crate::str::{immutable::Str, shared::impl_generic_as_ref};
 
+/// Growable mutable string, a UTF-8 wrapper around [`BytesMut`]. [Freezes](StrMut::freeze) into a [`Str`].
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct StrMut(pub(super) BytesMut);
 
 impl StrMut {
+    /// Creates an empty [`StrMut`].
     pub fn new() -> StrMut {
         StrMut(BytesMut::new())
     }
 
+    /// Creates an empty [`StrMut`] with space for at least `capacity` bytes.
     pub fn with_capacity(capacity: usize) -> StrMut {
         StrMut(BytesMut::with_capacity(capacity))
     }
 
+    /// Wraps `bytes` without checking they are valid UTF-8.
+    ///
     /// # Safety
-    /// Caller must ensure `bytes` contains only valid UTF-8
+    /// `bytes` must be valid UTF-8.
     pub const unsafe fn from_utf8_unchecked(bytes: BytesMut) -> StrMut {
         StrMut(bytes)
     }
 
+    /// Wraps `bytes` without copying if they are valid UTF-8.
     pub fn from_utf8(bytes: BytesMut) -> Result<StrMut, Utf8Error> {
         match str::from_utf8(&bytes) {
             // SAFETY: We just checked the bytes are valid UTF-8
@@ -39,33 +45,41 @@ impl StrMut {
         }
     }
 
+    /// Copies `str` into a new allocation.
     pub fn copy_from_str(str: &str) -> StrMut {
         // SAFETY: bytes are copied from a str
         unsafe { StrMut::from_utf8_unchecked(BytesMut::from(str)) }
     }
 
+    /// Copies `slice` into a new allocation if it is valid UTF-8.
     pub fn copy_from_slice(slice: &[u8]) -> Result<StrMut, Utf8Error> {
         str::from_utf8(slice).map(StrMut::copy_from_str)
     }
 
+    /// Unwraps into the underlying [`BytesMut`].
     pub fn into_inner(self) -> BytesMut {
         self.0
     }
 
+    /// Borrows the underlying [`BytesMut`].
     pub const fn as_inner(&self) -> &BytesMut {
         &self.0
     }
 
+    /// Mutably borrows the underlying [`BytesMut`].
+    ///
     /// # Safety
-    /// Caller must ensure the bytes in BytesMut remain valid utf-8
+    /// The contents must be valid UTF-8 when the borrow ends.
     pub const unsafe fn as_inner_mut(&mut self) -> &mut BytesMut {
         &mut self.0
     }
 
+    /// Borrows the contents as a `&str`.
     pub fn as_str(&self) -> &str {
         self.deref()
     }
 
+    /// Borrows the contents as a `&mut str`.
     pub fn as_mut_str(&mut self) -> &mut str {
         self.deref_mut()
     }
@@ -75,40 +89,42 @@ impl StrMut {
         self.0.capacity()
     }
 
-    /// Reserves capacity for at least `additional` more bytes. May reclaim space from the underlying buffer instead of
-    /// allocating, see [`BytesMut::reserve`].
+    /// Reserves capacity for at least `additional` more bytes, see [`BytesMut::reserve`].
     pub fn reserve(&mut self, additional: usize) {
         self.0.reserve(additional);
     }
 
-    /// Like [`StrMut::reserve`] but never allocates, returns whether there is now enough capacity. See
+    /// Like [`StrMut::reserve`] but never allocates, returns `false` if there isn't enough capacity. See
     /// [`BytesMut::try_reclaim`].
     #[must_use = "the capacity is not guaranteed unless this returns true"]
     pub fn try_reclaim(&mut self, additional: usize) -> bool {
         self.0.try_reclaim(additional)
     }
 
-    /// Takes the current contents, leaving `self` empty but holding on to any spare capacity. Equivalent to
-    /// [`BytesMut::split`], named differently so it doesn't shadow [`str::split`].
+    /// Takes the contents, leaving `self` empty with any spare capacity. This is [`BytesMut::split`], renamed to avoid
+    /// shadowing [`str::split`].
     #[must_use = "consider `clear` if you don't need the contents"]
     pub fn split_built(&mut self) -> StrMut {
         StrMut(self.0.split())
     }
 
-    /// Appends `other`. O(1) if the two were contiguous and came from the same allocation, e.g. via [`StrMut::split_off`], otherwise copies.
-    /// For more information, see [`BytesMut::unsplit`]
+    /// Appends `other`, in O(1) if the two were previously [split](StrMut::split_off) from each other. See
+    /// [`BytesMut::unsplit`].
     pub fn unsplit(&mut self, other: StrMut) {
         self.0.unsplit(other.0);
     }
 
+    /// Appends `str`.
     pub fn push_str(&mut self, str: &str) {
         self.0.extend_from_slice(str.as_bytes());
     }
 
+    /// Appends `char`.
     pub fn push(&mut self, char: char) {
         self.push_str(char.encode_utf8(&mut [0u8; 4]));
     }
 
+    /// Converts into an immutable [`Str`] without copying.
     pub fn freeze(self) -> Str {
         // SAFETY: StrMut is guaranteed to always contain valid UTF-8
         unsafe { Str::from_utf8_unchecked(self.into_inner().freeze()) }
