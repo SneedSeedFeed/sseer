@@ -1,4 +1,7 @@
-use core::{borrow::Borrow, hash::Hash, ops::Deref};
+extern crate alloc;
+
+use alloc::{boxed::Box, rc::Rc, string::String, sync::Arc, vec::Vec};
+use core::{borrow::Borrow, hash::Hash, ops::Deref, str::Utf8Error};
 
 use bytes::{Bytes, BytesMut};
 
@@ -11,6 +14,26 @@ impl Str {
     /// Caller must ensure `bytes` contains only valid UTF-8
     pub const unsafe fn from_utf8_unchecked(bytes: Bytes) -> Str {
         Str(bytes)
+    }
+
+    pub fn from_utf8(bytes: Bytes) -> Result<Str, Utf8Error> {
+        str::from_utf8(&bytes)
+            .map(drop)
+            .map(|_| unsafe { Str::from_utf8_unchecked(bytes) })
+    }
+
+    pub fn try_from_owner<T: AsRef<[u8]> + Send + 'static>(owner: T) -> Result<Str, Utf8Error> {
+        let bytes = Bytes::from_owner(owner);
+        Str::from_utf8(bytes)
+    }
+
+    pub fn copy_from_str(str: &str) -> Str {
+        let bytes = Bytes::copy_from_slice(str.as_bytes());
+        unsafe { Str::from_utf8_unchecked(bytes) }
+    }
+
+    pub fn copy_from_slice(slice: &[u8]) -> Result<Str, Utf8Error> {
+        str::from_utf8(slice).map(Str::copy_from_str)
     }
 
     pub fn into_inner(self) -> Bytes {
@@ -151,8 +174,8 @@ macro_rules! impl_generic_as_ref {
     };
 }
 
-impl_generic_as_ref!(str => [StrMut, &str, str, String, Box<str>]);
-impl_generic_as_ref!([u8] => [&[u8], [u8], Vec<u8>, Box<[u8]>, Bytes, BytesMut]);
+impl_generic_as_ref!(str => [StrMut, &str, str, String, Box<str>, Arc<str>, Rc<str>]);
+impl_generic_as_ref!([u8] => [&[u8], [u8], Vec<u8>, Box<[u8]>, Bytes, BytesMut, Arc<[u8]>, Rc<[u8]>]);
 
 impl PartialEq<Str> for Str {
     fn eq(&self, other: &Str) -> bool {
@@ -171,3 +194,30 @@ impl Ord for Str {
         <Self as AsRef<str>>::as_ref(self).cmp(<Self as AsRef<str>>::as_ref(other))
     }
 }
+
+impl TryFrom<Bytes> for Str {
+    type Error = Utf8Error;
+
+    fn try_from(value: Bytes) -> Result<Self, Self::Error> {
+        Str::from_utf8(value)
+    }
+}
+
+macro_rules! impl_try_from {
+    ([$($ty:ty),*]) => {
+        $(
+            impl TryFrom<$ty> for Str {
+                type Error = Utf8Error;
+
+                fn try_from(value: $ty) -> Result<Self, Self::Error> {
+                    match std::str::from_utf8(value.as_ref()) {
+                        Ok(_) => Ok(unsafe { Str::from_utf8_unchecked(Bytes::from(value)) }),
+                        Err(e) => Err(e)
+                    }
+                }
+            }
+        )*
+    };
+}
+
+impl_try_from!([Vec<u8>, &'static [u8], Box<[u8]>]);
