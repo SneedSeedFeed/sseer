@@ -43,7 +43,7 @@ std = [
     "futures-core/std",
     "memchr/std",
     "memchr/use_std",
-    "serde_core/std"
+    "serde_core?/std"
 ]
 serde = ["dep:serde_core", "std"]
 json = [
