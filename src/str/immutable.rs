@@ -65,7 +65,7 @@ impl Str {
 
 impl core::fmt::Debug for Str {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_tuple("Str").field(&self.deref()).finish()
+        self.deref().fmt(f)
     }
 }
 

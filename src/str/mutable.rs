@@ -4,8 +4,13 @@ use bytes::BytesMut;
 
 use crate::str::immutable::Str;
 
-#[derive(Debug)]
 pub struct StrMut(BytesMut);
+
+impl core::fmt::Debug for StrMut {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.deref().fmt(f)
+    }
+}
 
 impl Deref for StrMut {
     type Target = str;
