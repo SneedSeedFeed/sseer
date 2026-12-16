@@ -111,12 +111,11 @@ where
             return Poll::Ready(None);
         };
         Poll::Ready(Some(next.map_err(JsonStreamError::Stream).and_then(|o| {
-            serde_json::from_str(&o.data).map_err(JsonStreamError::Deserialize)
+            with_backing(&o.data, || serde_json::from_str(&o.data))
+                .map_err(JsonStreamError::Deserialize)
         })))
     }
 }
-
-thread_local! { static CURRENT_BACKING: Cell<*const Str> = const { Cell::new(core::ptr::null()) } }
 
 impl<T, S, E> Stream for JsonStream<T, S, serde_path_to_error::Error<serde_json::Error>>
 where
@@ -140,14 +139,18 @@ where
             Ok(o) => {
                 let mut deserializer = serde_json::Deserializer::from_str(&o.data);
                 Poll::Ready(Some(
-                    serde_path_to_error::deserialize(&mut deserializer)
-                        .map_err(JsonStreamError::Deserialize),
+                    with_backing(&o.data, || {
+                        serde_path_to_error::deserialize(&mut deserializer)
+                    })
+                    .map_err(JsonStreamError::Deserialize),
                 ))
             }
             Err(e) => Poll::Ready(Some(Err(JsonStreamError::Stream(e)))),
         }
     }
 }
+
+thread_local! { static CURRENT_BACKING: Cell<*const Str> = const { Cell::new(core::ptr::null()) } }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct JsonStr(pub Str);
@@ -187,6 +190,18 @@ impl Serialize for JsonStr {
     }
 }
 
+fn with_backing<T>(b: &Str, f: impl FnOnce() -> T) -> T {
+    struct Guard(*const Str);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            CURRENT_BACKING.set(self.0)
+        }
+    }
+
+    let _guard = Guard(CURRENT_BACKING.replace(b));
+    f()
+}
+
 // bytes_utils implements From<&str> via its FromIterator impl using an iter::once which just smells funny to me
 fn copy_str(s: &str) -> Str {
     let bytes = Bytes::copy_from_slice(s.as_bytes());
@@ -211,7 +226,25 @@ impl<'de> Deserialize<'de> for JsonStr {
             where
                 E: DeError,
             {
-                todo!()
+                let ptr = CURRENT_BACKING.get();
+                if !ptr.is_null() {
+                    // SAFETY: ptr is not null, and we guarantee that said ptr is aimed at a valid `Str` still on this thread's stack
+                    let backing = unsafe { &*ptr };
+
+                    let in_range = {
+                        let backing_range = backing.as_bytes().as_ptr_range();
+                        let val_range = v.as_bytes().as_ptr_range();
+                        val_range.start >= backing_range.start && val_range.end <= backing_range.end
+                    };
+
+                    if in_range {
+                        Ok(JsonStr(backing.slice_ref(v)))
+                    } else {
+                        Ok(JsonStr(copy_str(v)))
+                    }
+                } else {
+                    Ok(JsonStr(copy_str(v)))
+                }
             }
 
             fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
