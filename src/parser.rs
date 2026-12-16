@@ -92,7 +92,7 @@ impl RawEventLineOwned {
 ///
 /// On failure returns `Err(resume_from)` which is where you should resume scanning from in future to avoid re-scanning
 #[inline]
-fn find_eol(bytes: &[u8], start: usize) -> Result<(usize, usize), usize> {
+pub(crate) fn find_eol(bytes: &[u8], start: usize) -> Result<(usize, usize), usize> {
     let relative_match = memchr::memchr2(CR, LF, &bytes[start..]).ok_or(bytes.len())?;
     let first_match = relative_match + start;
 

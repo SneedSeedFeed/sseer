@@ -5,7 +5,7 @@ use crate::{
     errors::EventStreamError,
     event::Event,
     parser::{
-        FieldName, RawEventLineOwned, ValidatedEventLine, parse_line_from_buffer,
+        FieldName, RawEventLineOwned, ValidatedEventLine, find_eol, parse_line_from_buffer,
         parse_line_from_bytes,
     },
     str::{Str, StrMut},
@@ -25,6 +25,8 @@ pub(crate) struct EventBuilder {
     data_buffer: EventBuilderDataBuffer,
     retry: Option<Duration>,
     is_complete: bool,
+    /// whether `id` could differ from the stream's `last_event_id`, saves cloning it for every event
+    id_changed: bool,
 }
 
 // this is an optimisation over using just a StrMut buffer. like 99% of the time we are just gonna have a single data line so we should just take that as the buffer's value and never add the linefeed at all
@@ -81,6 +83,7 @@ impl Default for EventBuilder {
             data_buffer: EventBuilderDataBuffer::default(),
             retry: None,
             is_complete: false,
+            id_changed: true,
         }
     }
 }
@@ -114,6 +117,7 @@ impl EventBuilder {
 
                 if no_null_byte {
                     self.id = field_value.unwrap_or(EMPTY_STR);
+                    self.id_changed = true;
                 }
             }
             ValidatedEventLine::Field {
@@ -255,7 +259,9 @@ macro_rules! try_parse_event_buffer {
     ($this:ident) => {
         match parse_event($this.buffer, $this.builder, $this.already_scanned) {
             Ok(Some(event)) => {
-                *$this.last_event_id = event.id.clone();
+                if core::mem::take(&mut $this.builder.id_changed) {
+                    *$this.last_event_id = event.id.clone();
+                }
                 return Poll::Ready(Some(Ok(event)));
             }
             Err(e) => return Poll::Ready(Some(Err(e))),
@@ -322,7 +328,8 @@ impl<S> EventStream<S> {
 
     /// Set the last event id, useful for resumability
     pub fn set_last_event_id(&mut self, id: impl Into<Str>) {
-        self.last_event_id = id.into()
+        self.last_event_id = id.into();
+        self.builder.id_changed = true;
     }
 
     /// Reference to the last event id given out by this stream
@@ -341,7 +348,9 @@ macro_rules! try_parse_remainder {
         if !$this.remainder.is_empty() {
             match parse_event_bytes::<E>($this.remainder, $this.builder) {
                 Ok(Some(event)) => {
-                    *$this.last_event_id = event.id.clone();
+                    if core::mem::take(&mut $this.builder.id_changed) {
+                        *$this.last_event_id = event.id.clone();
+                    }
                     return Poll::Ready(Some(Ok(event)));
                 }
                 Ok(None) => {
@@ -349,12 +358,46 @@ macro_rules! try_parse_remainder {
                     if !$this.remainder.is_empty() {
                         $this.buffer.extend_from_slice($this.remainder);
                         *$this.remainder = Bytes::new();
+                        // we know there's no eol in there, other than maybe a cr that we have to look at again
+                        let ends_in_cr = $this.buffer.last() == Some(&CR);
+                        *$this.already_scanned = $this.buffer.len() - usize::from(ends_in_cr);
                     }
                 }
                 Err(e) => return Poll::Ready(Some(Err(e))),
             }
         }
     };
+}
+
+/// Moves just enough of `chunk` into `buffer` to finish the line it holds the start of, or all of it if the line doesn't end.
+/// Returns whether the line is finished, leaving `already_scanned` at its end so that it's not searched for twice.
+#[inline]
+fn finish_line(buffer: &mut BytesMut, chunk: &mut Bytes, already_scanned: &mut usize) -> bool {
+    // we were waiting to find out if this is a crlf or a cr
+    if buffer.last() == Some(&CR) {
+        *already_scanned = buffer.len() - 1;
+        if chunk.first() == Some(&LF) {
+            chunk.advance(1);
+        }
+        buffer.put_u8(LF);
+        return true;
+    }
+
+    match find_eol(chunk, 0) {
+        Ok((line_end, rem_start)) => {
+            buffer.reserve(line_end + 1);
+            buffer.extend_from_slice(&chunk[..line_end]);
+            *already_scanned = buffer.len();
+            buffer.put_u8(LF);
+            chunk.advance(rem_start);
+            true
+        }
+        Err(resume_from) => {
+            *already_scanned = buffer.len() + resume_from;
+            buffer.extend_from_slice(chunk);
+            false
+        }
+    }
 }
 
 impl<T, S, E> Stream for EventStream<S>
@@ -367,8 +410,9 @@ where
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let mut this = self.project();
 
-        try_parse_remainder!(this);
+        // if both have something in them then the buffer came first
         try_parse_event_buffer!(this);
+        try_parse_remainder!(this);
 
         if this.state.is_terminated() {
             return Poll::Ready(None);
@@ -428,28 +472,30 @@ where
                 }
 
                 try_parse_remainder!(this);
-            } else {
-                if !this.remainder.is_empty() {
-                    this.buffer.extend_from_slice(this.remainder);
-                    *this.remainder = Bytes::new();
-                }
-
+            } else if this.state.is_not_started() {
                 this.buffer.extend_from_slice(&new_bytes);
-
-                if this.state.is_not_started() {
-                    match starts_with_bom(this.buffer) {
-                        Some(true) => {
-                            *this.state = EventStreamState::Started;
-                            this.buffer.advance(BOM.len());
-                            // scan offset invalidated by advance so reset it
-                            *this.already_scanned = 0;
-                        }
-                        Some(false) => *this.state = EventStreamState::Started,
-                        None => continue,
+                match starts_with_bom(this.buffer) {
+                    Some(true) => {
+                        *this.state = EventStreamState::Started;
+                        this.buffer.advance(BOM.len());
+                        // scan offset invalidated by advance so reset it
+                        *this.already_scanned = 0;
                     }
+                    Some(false) => *this.state = EventStreamState::Started,
+                    None => continue,
                 }
 
                 try_parse_event_buffer!(this);
+            } else {
+                // only the line split between chunks needs copying, the rest can be parsed in place
+                let mut new_bytes = new_bytes;
+                if !finish_line(this.buffer, &mut new_bytes, this.already_scanned) {
+                    continue;
+                }
+                *this.remainder = new_bytes;
+
+                try_parse_event_buffer!(this);
+                try_parse_remainder!(this);
             }
         }
     }
@@ -461,6 +507,62 @@ mod tests {
     use super::*;
     use ::bytes::Bytes;
     use futures::prelude::*;
+
+    fn parse_chunks<'a>(
+        chunks: impl IntoIterator<Item = &'a [u8]>,
+    ) -> Vec<Result<Event, EventStreamError<()>>> {
+        let chunks = chunks.into_iter().map(|c| Ok(Bytes::copy_from_slice(c)));
+        futures::executor::block_on(EventStream::new(stream::iter(chunks)).collect())
+    }
+
+    #[test]
+    fn chunk_boundaries_dont_matter() {
+        let inputs: [&[u8]; 4] = [
+            b"\xef\xbb\xbfid: 1\ndata: a\ndata: b\n\n:hi\nevent: e\ndata: c\n\n",
+            b"id: 1\r\ndata: a\r\ndata: b\r\n\r\nevent: e\r\ndata: c\r\n\r\n",
+            b"id: 1\rdata: a\rdata: b\r\revent: e\rdata: c\r\r",
+            "data: \u{1f44d}\r\r\ndata: \u{1f44d}\n\r\n\rdata\n\n".as_bytes(),
+        ];
+        for input in inputs {
+            let expected = parse_chunks([input]);
+            assert!(expected.len() >= 2 && expected.iter().all(Result::is_ok));
+
+            for size in 1..input.len() {
+                assert_eq!(parse_chunks(input.chunks(size)), expected, "{size}");
+            }
+            for a in 0..input.len() {
+                for b in a..input.len() {
+                    let chunks = [&input[..a], &input[a..b], &input[b..]];
+                    assert_eq!(parse_chunks(chunks), expected, "{a} {b}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn last_event_id_follows_events() {
+        let chunks = [
+            "id: 1\ndata: a\n\n",
+            "data: b\n\n",
+            "data: c\n\n",
+            "id\ndata: d\n\n",
+        ];
+        let chunks = chunks.map(|c| Ok::<_, ()>(Bytes::from_static(c.as_bytes())));
+        let mut events = EventStream::new(stream::iter(chunks));
+        let mut next = |set: Option<&'static str>| {
+            if let Some(id) = set {
+                events.set_last_event_id(Str::from_static(id));
+            }
+            let event = futures::executor::block_on(events.next()).unwrap().unwrap();
+            assert_eq!(&event.id, events.last_event_id());
+            event.id
+        };
+
+        assert_eq!(next(Some("0")), "1");
+        assert_eq!(next(None), "1");
+        assert_eq!(next(Some("0")), "1");
+        assert_eq!(next(None), "");
+    }
 
     #[tokio::test]
     async fn bytes_valid_data_fields() {
