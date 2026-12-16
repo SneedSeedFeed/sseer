@@ -1,4 +1,5 @@
 use crate::event::Event;
+use bytes::Bytes;
 use bytes_utils::Str;
 use core::{
     cell::Cell,
@@ -10,7 +11,10 @@ use core::{
     task::{Context, Poll},
 };
 use futures_core::Stream;
-use serde_core::de::DeserializeOwned;
+use serde_core::{
+    Deserialize, Deserializer, Serialize,
+    de::{DeserializeOwned, Error as DeError, Visitor},
+};
 
 pin_project_lite::pin_project! {
     #[derive(Debug)]
@@ -171,5 +175,60 @@ impl AsRef<str> for JsonStr {
 impl AsRef<Str> for JsonStr {
     fn as_ref(&self) -> &Str {
         &self.0
+    }
+}
+
+impl Serialize for JsonStr {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde_core::Serializer,
+    {
+        self.0.serialize(serializer)
+    }
+}
+
+// bytes_utils implements From<&str> via its FromIterator impl using an iter::once which just smells funny to me
+fn copy_str(s: &str) -> Str {
+    let bytes = Bytes::copy_from_slice(s.as_bytes());
+    // SAFETY: bytes is guaranteed to be utf-8 because it just came from an &str which was also utf-8
+    unsafe { Str::from_inner_unchecked(bytes) }
+}
+
+impl<'de> Deserialize<'de> for JsonStr {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct Vis;
+        impl<'de> Visitor<'de> for Vis {
+            type Value = JsonStr;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("a string")
+            }
+
+            fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E>
+            where
+                E: DeError,
+            {
+                todo!()
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
+            where
+                E: DeError,
+            {
+                Ok(JsonStr(copy_str(v)))
+            }
+
+            fn visit_string<E>(self, v: String) -> Result<Self::Value, E>
+            where
+                E: DeError,
+            {
+                // i have checked, the bytes_utils impl of From<String> basically does <Bytes as From<Vec<u8>>>
+                Ok(JsonStr(Str::from(v)))
+            }
+        }
+        deserializer.deserialize_str(Vis)
     }
 }
