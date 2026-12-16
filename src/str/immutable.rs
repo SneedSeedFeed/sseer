@@ -54,6 +54,10 @@ impl Str {
         &self.0
     }
 
+    pub fn as_str(&self) -> &str {
+        self.deref()
+    }
+
     pub fn is_unique(&self) -> bool {
         self.0.is_unique()
     }
@@ -204,12 +208,30 @@ impl From<Str> for Box<[u8]> {
     }
 }
 
+impl From<&String> for Str {
+    fn from(value: &String) -> Self {
+        Str::copy_from_str(value)
+    }
+}
+
 impl From<Cow<'static, str>> for Str {
     fn from(value: Cow<'static, str>) -> Self {
         match value {
             Cow::Borrowed(s) => Self::from_static(s),
             Cow::Owned(s) => Self::from(s),
         }
+    }
+}
+
+impl From<Str> for Cow<'_, str> {
+    fn from(value: Str) -> Self {
+        Cow::Owned(value.into())
+    }
+}
+
+impl From<Str> for BytesMut {
+    fn from(value: Str) -> Self {
+        value.into_inner().into()
     }
 }
 
@@ -269,8 +291,8 @@ macro_rules! impl_generic_as_ref {
     };
 }
 
-impl_generic_as_ref!(str => [StrMut, &str, str, String, Box<str>, Arc<str>, Rc<str>]);
-impl_generic_as_ref!([u8] => [&[u8], [u8], Vec<u8>, Box<[u8]>, Bytes, BytesMut, Arc<[u8]>, Rc<[u8]>]);
+impl_generic_as_ref!(str => [StrMut, &str, str, String, Box<str>, Arc<str>, Rc<str>, &mut str, Cow<'_, str>]);
+impl_generic_as_ref!([u8] => [&[u8], [u8], Vec<u8>, Box<[u8]>, Bytes, BytesMut, Arc<[u8]>, Rc<[u8]>, &mut [u8], Cow<'_, [u8]>]);
 
 impl PartialEq<Str> for Str {
     fn eq(&self, other: &Str) -> bool {
