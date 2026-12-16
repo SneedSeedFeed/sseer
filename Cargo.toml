@@ -61,6 +61,7 @@ eventsource-stream = "0.2.3"
 eventsource-stream2 = { version = "0.4", features = ["std"] }
 futures = "0.3.31"
 nom = { version = "7.1", default-features = false }
+serde = { version = "1.0.228", features = ["derive"] }
 tokio = { version = "1.49.0", features = ["full"] }
 
 [profile.release]
