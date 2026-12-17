@@ -6,8 +6,8 @@ use core::{
     time::Duration,
 };
 
-use crate::event_stream::EventStream;
-use bytes_utils::Str;
+use crate::{event_stream::EventStream, str::Str};
+
 use futures_core::future::BoxFuture;
 use futures_timer::Delay;
 

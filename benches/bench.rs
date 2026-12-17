@@ -13,6 +13,11 @@ use crate::{
     },
 };
 
+// imagine a piece of ascii art here where I'm fist fighting Bill Gates
+// windows allocator blows, absolutely blows. Stealthy bastard ruined my benchmarks.
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 // eventsource-stream parser, it isn't public but I wanted to bench against it
 mod es_parser;
 

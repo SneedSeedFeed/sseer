@@ -1,6 +1,6 @@
-//! Memory allocation comparison: sseer vs eventsource-stream
+//! Memory allocation comparison: sseer vs eventsource-stream, and `String` vs `JsonStr`
 //!
-//! Run with: `cargo run --example memory_usage --features std`
+//! Run with: `cargo run --example memory_usage --features json`, or `--features std` to skip the JSON tables
 
 use std::{
     alloc::{GlobalAlloc, Layout, System},
@@ -249,5 +249,144 @@ fn main() {
             bytes_unaligned,
         );
         print_section(name, "line-aligned", es_aligned, bytes_aligned);
+    }
+
+    #[cfg(feature = "json")]
+    json::print_tables();
+}
+
+#[cfg(feature = "json")]
+mod json {
+    use super::{
+        ALLOC, AllocStats, Bytes, CHUNK_SIZE, Ordering, StreamExt, fmt_bytes, fmt_ratio, measure,
+        print_section, stream,
+    };
+    use serde::{
+        Deserialize,
+        de::{DeserializeOwned, IgnoredAny},
+    };
+    use sseer::{
+        EventStream,
+        json_stream::{JsonStr, JsonStream},
+        str::Str,
+    };
+
+    const AI_STREAM: &str = include_str!("../bench_data/ai_stream.bin");
+
+    /// Roughly what you'd write to read the events in `ai_stream.bin`, generic so we can swap out the string type
+    #[allow(dead_code)] // we only look at the delta
+    #[derive(Debug, Deserialize)]
+    struct Delta<S> {
+        r#type: S,
+        item_id: S,
+        #[serde(alias = "text")]
+        delta: S,
+        sequence_number: u64,
+    }
+
+    /// The events in `ai_stream.bin` that are complete JSON, some are cut short to hit a certain length
+    fn ai_stream_json() -> String {
+        AI_STREAM
+            .lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .filter(|data| serde_json::from_str::<IgnoredAny>(data).is_ok())
+            .map(|data| format!("data: {data}\n\n"))
+            .collect()
+    }
+
+    /// [`ai_stream_json`] but every delta contains a newline, which can't be deserialized without copying
+    fn ai_stream_json_escaped() -> String {
+        ai_stream_json()
+            .replace(r#""delta":""#, r#""delta":"\n"#)
+            .replace(r#""text":""#, r#""text":"\n"#)
+    }
+
+    fn chunks(data: &str, size: usize) -> Vec<Bytes> {
+        data.as_bytes()
+            .chunks(size)
+            .map(Bytes::copy_from_slice)
+            .collect()
+    }
+
+    const HTTP_CHUNK_SIZE: usize = 16 * 1024;
+
+    fn for_each<S: DeserializeOwned>(
+        chunks: impl IntoIterator<Item = Bytes>,
+        mut f: impl FnMut(Delta<S>),
+    ) {
+        futures::executor::block_on(async {
+            let s = stream::iter(chunks.into_iter().map(Ok::<_, ()>));
+            let mut stream = JsonStream::<Delta<S>, _>::new_default(EventStream::new(s));
+            while let Some(item) = stream.next().await {
+                f(item.unwrap());
+            }
+        });
+    }
+
+    /// Deserialize each event then drop it
+    fn measure_dropped<S: DeserializeOwned>(chunks: &[Bytes]) -> AllocStats {
+        measure(|| for_each::<S>(chunks.iter().cloned(), drop))
+    }
+
+    /// Hold on to just the delta of each event, returns how many bytes are still live once the stream is gone.
+    /// The chunks are allocated in here so they count if something is keeping them alive
+    fn measure_kept<S: DeserializeOwned, K>(
+        data: &str,
+        chunk_size: usize,
+        keep: impl Fn(S) -> K,
+    ) -> usize {
+        ALLOC.reset();
+        let mut kept = Vec::new();
+        for_each::<S>(chunks(data, chunk_size), |event| {
+            kept.push(keep(event.delta))
+        });
+        let live = ALLOC.live_bytes.load(Ordering::Relaxed);
+        drop(kept);
+        live.max(0) as usize
+    }
+
+    pub fn print_tables() {
+        let data_sets = [
+            ("ai_stream", ai_stream_json()),
+            ("ai_stream (escaped)", ai_stream_json_escaped()),
+        ];
+        let chunkings = [
+            (format!("unaligned ({CHUNK_SIZE}B)"), CHUNK_SIZE),
+            ("unaligned (16KiB)".to_string(), HTTP_CHUNK_SIZE),
+        ];
+
+        println!();
+        println!("| Workload | Chunking | Metric | String | JsonStr |");
+        println!("|---|---|---|---|---|");
+        for (name, data) in &data_sets {
+            for (chunking, size) in &chunkings {
+                let chunks = chunks(data, *size);
+                print_section(
+                    name,
+                    chunking,
+                    measure_dropped::<String>(&chunks),
+                    measure_dropped::<JsonStr>(&chunks),
+                );
+            }
+        }
+
+        println!();
+        println!("| Workload | Chunking | String | JsonStr | JsonStr, detached |");
+        println!("|---|---|---|---|---|");
+        for (name, data) in &data_sets {
+            for (chunking, size) in &chunkings {
+                let string = measure_kept(data, *size, |s: String| s);
+                let json_str = measure_kept(data, *size, |s: JsonStr| s);
+                let detached = measure_kept(data, *size, |s: JsonStr| -> Str { s.0.detach() });
+                println!(
+                    "| {name} | {chunking} | {} | {} ({}) | {} ({}) |",
+                    fmt_bytes(string),
+                    fmt_bytes(json_str),
+                    fmt_ratio(string, json_str),
+                    fmt_bytes(detached),
+                    fmt_ratio(string, detached),
+                );
+            }
+        }
     }
 }
